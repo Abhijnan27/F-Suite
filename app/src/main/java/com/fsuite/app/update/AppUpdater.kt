@@ -38,10 +38,10 @@ object AppUpdater {
     const val UPDATE_MANIFEST_URL =
         "https://raw.githubusercontent.com/$GITHUB_REPO/main/version.json"
 
-    private const val CONNECT_TIMEOUT_MS = 10_000
-    private const val READ_TIMEOUT_MS = 12_000
-    private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
-    private const val MAX_REDIRECTS = 5
+    private const val CONNECT_TIMEOUT_MS = 25_000
+    private const val READ_TIMEOUT_MS = 20_000
+    private const val DOWNLOAD_READ_TIMEOUT_MS = 60_000
+    private const val MAX_REDIRECTS = 6
     private const val UPDATE_DIR_NAME = "updates"
     private const val UPDATE_APK_NAME = "F-Suite-update.apk"
 
@@ -113,66 +113,71 @@ object AppUpdater {
         val targetFile = File(updatesDir, UPDATE_APK_NAME)
         if (targetFile.exists()) targetFile.delete()
 
-        var connection: HttpURLConnection? = null
-        try {
-            val conn = openConnectionWithRedirects(
-                initialUrl = updateInfo.apkUrl,
-                connectTimeoutMs = CONNECT_TIMEOUT_MS,
-                readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS
-            ) ?: return@withContext null
-            connection = conn
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
+        repeat(2) { attempt ->
+            var connection: HttpURLConnection? = null
+            try {
+                val conn = openConnectionWithRedirects(
+                    initialUrl = updateInfo.apkUrl,
+                    connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS
+                ) ?: if (attempt == 0) return@repeat else return@withContext null
+                connection = conn
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                    if (attempt == 0) return@repeat else return@withContext null
+                }
 
-            val contentLength = conn.contentLengthLong
-            val totalBytes = when {
-                contentLength > 0L -> contentLength
-                updateInfo.sizeBytes > 0L -> updateInfo.sizeBytes
-                else -> -1L
-            }
-            var downloadedBytes = 0L
-            var lastPct = -1
+                val contentLength = conn.contentLengthLong
+                val totalBytes = when {
+                    contentLength > 0L -> contentLength
+                    updateInfo.sizeBytes > 0L -> updateInfo.sizeBytes
+                    else -> -1L
+                }
+                var downloadedBytes = 0L
+                var lastPct = -1
 
-            withContext(Dispatchers.Main) { onProgress(0, 0L, totalBytes.coerceAtLeast(0L)) }
+                withContext(Dispatchers.Main) { onProgress(0, 0L, totalBytes.coerceAtLeast(0L)) }
 
-            conn.inputStream.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        if (!currentCoroutineContext().isActive) {
-                            output.close()
-                            targetFile.delete()
-                            return@withContext null
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (totalBytes > 0L) {
-                            val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                val snapDone = downloadedBytes
-                                withContext(Dispatchers.Main) {
-                                    onProgress(pct, snapDone, totalBytes)
+                conn.inputStream.use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            if (!currentCoroutineContext().isActive) {
+                                output.close()
+                                targetFile.delete()
+                                return@withContext null
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            if (totalBytes > 0L) {
+                                val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    val snapDone = downloadedBytes
+                                    withContext(Dispatchers.Main) {
+                                        onProgress(pct, snapDone, totalBytes)
+                                    }
                                 }
                             }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
-            }
-            if (downloadedBytes <= 0L) {
+                if (downloadedBytes <= 0L) {
+                    targetFile.delete()
+                    if (attempt == 0) return@repeat else return@withContext null
+                }
+                withContext(Dispatchers.Main) { onProgress(100, downloadedBytes, downloadedBytes) }
+                return@withContext targetFile
+            } catch (_: Exception) {
                 targetFile.delete()
-                return@withContext null
+                if (attempt == 1) return@withContext null
+            } finally {
+                connection?.disconnect()
             }
-            withContext(Dispatchers.Main) { onProgress(100, downloadedBytes, downloadedBytes) }
-            targetFile
-        } catch (_: Exception) {
-            targetFile.delete()
-            null
-        } finally {
-            connection?.disconnect()
         }
+        null
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {

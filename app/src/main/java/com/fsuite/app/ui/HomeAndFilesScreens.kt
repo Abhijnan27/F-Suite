@@ -120,6 +120,10 @@ fun HomeScreen(
     onMergePdfs: () -> Unit,
     onCompressPdf: (DocItem?) -> Unit,
     onEditPdf: (DocItem?) -> Unit,
+    onWordToPdf: () -> Unit = {},
+    onPptToPdf: () -> Unit = {},
+    onExcelToPdf: () -> Unit = {},
+    onSignPdf: () -> Unit = {},
     onOpenAnyFile: () -> Unit,
     onOpenDoc: (DocItem) -> Unit,
     onShareDoc: (DocItem) -> Unit,
@@ -229,11 +233,11 @@ fun HomeScreen(
                         }
                     )
                 },
-            contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp)
         ) {
-            // Clean 2×2 PDF tools grid — full labels, zero truncation, compact vertical footprint
+            // Compact 4×2 Major Tools grid — 8 essential tools right on Home
             item {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -242,40 +246,68 @@ fun HomeScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        ToolGridCard(
+                        VerticalConvertTile(
                             label = "Create PDF",
                             accent = WordAccent,
                             icon = Icons.Outlined.PhotoLibrary,
                             modifier = Modifier.weight(1f),
                             onClick = onPhotosToPdf
                         )
-                        ToolGridCard(
+                        VerticalConvertTile(
                             label = "Merge PDF",
                             accent = SlidesAccent,
                             icon = Icons.Outlined.MergeType,
                             modifier = Modifier.weight(1f),
                             onClick = onMergePdfs
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ToolGridCard(
-                            label = "Compress PDF",
+                        VerticalConvertTile(
+                            label = "Compress",
                             accent = ExcelAccent,
                             icon = Icons.Outlined.Compress,
                             modifier = Modifier.weight(1f),
                             onClick = { onCompressPdf(null) }
                         )
-                        ToolGridCard(
+                        VerticalConvertTile(
                             label = "Edit PDF",
                             accent = PdfAccent,
                             icon = Icons.Outlined.Edit,
                             modifier = Modifier.weight(1f),
                             onClick = { onEditPdf(null) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        VerticalConvertTile(
+                            label = "Word to PDF",
+                            accent = WordAccent,
+                            icon = Icons.Outlined.Description,
+                            modifier = Modifier.weight(1f),
+                            onClick = onWordToPdf
+                        )
+                        VerticalConvertTile(
+                            label = "PPT to PDF",
+                            accent = SlidesAccent,
+                            icon = Icons.Outlined.Slideshow,
+                            modifier = Modifier.weight(1f),
+                            onClick = onPptToPdf
+                        )
+                        VerticalConvertTile(
+                            label = "Excel to PDF",
+                            accent = ExcelAccent,
+                            icon = Icons.Outlined.TableChart,
+                            modifier = Modifier.weight(1f),
+                            onClick = onExcelToPdf
+                        )
+                        VerticalConvertTile(
+                            label = "Sign PDF",
+                            accent = Color(0xFF6366F1),
+                            icon = Icons.Outlined.Draw,
+                            modifier = Modifier.weight(1f),
+                            onClick = onSignPdf
                         )
                     }
                 }
@@ -530,7 +562,7 @@ fun ToolsScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
@@ -1018,6 +1050,176 @@ fun FilesVaultScreen(
 }
 
 @Composable
+fun GmailSignInGateScreen(
+    onSignedIn: (String) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var showManualDialog by remember { mutableStateOf(false) }
+    var emailDraft by remember { mutableStateOf("") }
+
+    val gmailPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val accountName = result.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)
+            if (!accountName.isNullOrBlank()) {
+                onSignedIn(accountName.trim())
+            }
+        }
+    }
+
+    fun launchOneClickGmail() {
+        try {
+            val intent = android.accounts.AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                null,
+                null,
+                null,
+                null
+            )
+            gmailPickerLauncher.launch(intent)
+        } catch (_: Exception) {
+            showManualDialog = true
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .statusBarsPadding()
+            .padding(horizontal = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF0D1015)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.ic_launcher_foreground),
+                    contentDescription = "F-Suite",
+                    modifier = Modifier.size(72.dp)
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = "Welcome to F-Suite",
+                color = colors.onBackground,
+                fontSize = with(density) { 22.dp.toSp() },
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Sign in with Gmail to continue",
+                color = ext.subtleValueText,
+                fontSize = with(density) { 13.dp.toSp() },
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(34.dp))
+            Button(
+                onClick = { launchOneClickGmail() },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BrandVolt,
+                    contentColor = BrandVoltDarkText
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Icon(Icons.Outlined.MailOutline, null, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Continue with Gmail",
+                    fontSize = with(density) { 14.5.dp.toSp() },
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            TextButton(onClick = { showManualDialog = true }) {
+                Text(
+                    text = "Enter Gmail manually",
+                    color = ext.subtleValueText,
+                    fontSize = with(density) { 12.dp.toSp() },
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Text(
+            text = "Built by Abhijnan Baidya",
+            color = ext.subtleValueText.copy(alpha = 0.65f),
+            fontSize = with(density) { 11.dp.toSp() },
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 32.dp)
+        )
+    }
+
+    if (showManualDialog) {
+        val trimmed = emailDraft.trim()
+        val isValid = trimmed.contains("@") && trimmed.contains(".") && trimmed.length >= 6
+        AlertDialog(
+            onDismissRequest = { showManualDialog = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    "Enter Gmail",
+                    color = colors.onSurface,
+                    fontSize = with(density) { 16.dp.toSp() },
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = emailDraft,
+                    onValueChange = { emailDraft = it },
+                    placeholder = { Text("name@gmail.com") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                        unfocusedBorderColor = ext.cardBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showManualDialog = false
+                        onSignedIn(trimmed)
+                    },
+                    enabled = isValid,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Continue", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualDialog = false }) {
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+}
+
+@Composable
 fun SettingsScreen(
     settings: FSuiteSettings,
     isCheckingUpdate: Boolean,
@@ -1038,8 +1240,38 @@ fun SettingsScreen(
     val metaTextSize = with(density) { 11.5.dp.toSp() }
 
     var showEmailDialog by remember { mutableStateOf(false) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
     var emailDraft by remember(settings.backupEmail) { mutableStateOf(settings.backupEmail) }
     var activePolicyDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val ctx = LocalContext.current
+    val gmailPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val accountName = result.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)
+            if (!accountName.isNullOrBlank()) {
+                onUpdateSettings { it.copy(backupEmail = accountName.trim()) }
+            }
+        }
+    }
+
+    fun launchGmailSignIn() {
+        try {
+            val intent = android.accounts.AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                null,
+                null,
+                null,
+                null
+            )
+            gmailPickerLauncher.launch(intent)
+        } catch (_: Exception) {
+            emailDraft = settings.backupEmail
+            showEmailDialog = true
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1086,8 +1318,12 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                emailDraft = settings.backupEmail
-                                showEmailDialog = true
+                                if (settings.backupEmail.isBlank()) {
+                                    launchGmailSignIn()
+                                } else {
+                                    emailDraft = settings.backupEmail
+                                    showEmailDialog = true
+                                }
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1112,7 +1348,7 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = if (settings.backupEmail.isNotBlank()) settings.backupEmail else "Backup Gmail",
+                            text = if (settings.backupEmail.isNotBlank()) settings.backupEmail else "Sign in with Gmail",
                             color = colors.onSurface,
                             fontSize = rowTextSize,
                             fontWeight = FontWeight.Medium,
@@ -1121,6 +1357,18 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+
+            item {
+                SectionTitle("Appearance")
+                SettingsCard {
+                    SettingsToggleRow(
+                        title = "Dark mode",
+                        checked = settings.themeMode == AppThemeMode.DARK
+                    ) { isDark ->
+                        onUpdateSettings { it.copy(themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT) }
                     }
                 }
             }
@@ -1141,7 +1389,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onClearCache() }
+                            .clickable { showClearCacheDialog = true }
                             .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1233,30 +1481,92 @@ fun SettingsScreen(
         }
     }
 
-    if (showEmailDialog) {
+    if (showClearCacheDialog) {
         AlertDialog(
-            onDismissRequest = { showEmailDialog = false },
+            onDismissRequest = { showClearCacheDialog = false },
             containerColor = colors.surface,
             title = {
                 Text(
-                    "Backup Gmail",
+                    "Clear cache?",
                     color = colors.onSurface,
                     fontSize = with(density) { 16.dp.toSp() },
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
-                OutlinedTextField(
-                    value = emailDraft,
-                    onValueChange = { emailDraft = it },
-                    placeholder = { Text("name@gmail.com", fontSize = rowTextSize) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
-                        unfocusedBorderColor = ext.cardBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = if (cacheSizeLabel.isNotBlank()) {
+                        "Remove $cacheSizeLabel of temporary cache files? Your saved PDFs and scans will not be deleted."
+                    } else {
+                        "Remove temporary cache files? Your saved PDFs and scans will not be deleted."
+                    },
+                    color = ext.subtleValueText,
+                    fontSize = with(density) { 13.dp.toSp() },
+                    lineHeight = with(density) { 18.dp.toSp() }
                 )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearCacheDialog = false
+                        onClearCache()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Clear", fontWeight = FontWeight.SemiBold, fontSize = with(density) { 13.dp.toSp() }) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheDialog = false }) {
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium, fontSize = with(density) { 13.dp.toSp() })
+                }
+            }
+        )
+    }
+
+    if (showEmailDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmailDialog = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    "Gmail Account",
+                    color = colors.onSurface,
+                    fontSize = with(density) { 16.dp.toSp() },
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = emailDraft,
+                        onValueChange = { emailDraft = it },
+                        placeholder = { Text("name@gmail.com", fontSize = rowTextSize) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                            unfocusedBorderColor = ext.cardBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(onClick = {
+                            showEmailDialog = false
+                            launchGmailSignIn()
+                        }) {
+                            Text("Choose Google account", color = ext.accentInteractive, fontSize = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (settings.backupEmail.isNotBlank()) {
+                            TextButton(onClick = {
+                                onUpdateSettings { it.copy(backupEmail = "") }
+                                showEmailDialog = false
+                            }) {
+                                Text("Sign out", color = PdfAccent, fontSize = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -1514,21 +1824,21 @@ private fun PdfVisualCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Live visual preview card for ALL file types
+        // Live visual preview card (reduced 20% from 80×104dp to 64×83dp)
         Box(
             modifier = Modifier
-                .size(width = 80.dp, height = 104.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(width = 64.dp, height = 83.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (preview != null) Color.White else doc.category.accent.copy(alpha = 0.12f))
-                .border(1.dp, ext.cardBorder, RoundedCornerShape(10.dp)),
+                .border(1.dp, ext.cardBorder, RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center
         ) {
             val res = preview
@@ -1543,16 +1853,16 @@ private fun PdfVisualCard(
                 Text(
                     text = doc.category.badge,
                     color = doc.category.accent,
-                    fontSize = 13.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
 
         Column(
-            modifier = Modifier.weight(1f).height(104.dp),
+            modifier = Modifier.weight(1f).height(83.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {

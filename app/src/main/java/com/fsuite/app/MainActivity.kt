@@ -66,7 +66,10 @@ import com.fsuite.app.scanner.PdfSecurityTools
 import com.fsuite.app.scanner.PdfTools
 import com.fsuite.app.scanner.UnlockResult
 import com.fsuite.app.ui.DeletePdfPagesScreen
+import com.fsuite.app.ui.DeviceFilePickerScreen
+import com.fsuite.app.ui.GmailSignInGateScreen
 import com.fsuite.app.ui.PdfEditorScreen
+import com.fsuite.app.ui.PickerFileType
 import com.fsuite.app.ui.ProtectPdfDialog
 import com.fsuite.app.ui.UnlockPdfDialog
 import com.fsuite.app.ui.WatermarkPdfScreen
@@ -137,6 +140,15 @@ private sealed interface ActiveScreen {
     data object Tabs : ActiveScreen
     data object Scanner : ActiveScreen
     data object ScanReview : ActiveScreen
+    data class FilePicker(
+        val toolTitle: String,
+        val fileType: PickerFileType,
+        val multiSelect: Boolean = false,
+        val minSelection: Int = 2,
+        val onSingle: (Uri) -> Unit = {},
+        val onMultiple: (List<Uri>) -> Unit = {},
+        val onBrowseSystem: () -> Unit
+    ) : ActiveScreen
     data class PdfEditor(val doc: DocItem, val file: File, val initialSignMode: Boolean = false) : ActiveScreen
     data class DeletePages(val doc: DocItem, val file: File) : ActiveScreen
     data class WatermarkPdf(val doc: DocItem, val file: File) : ActiveScreen
@@ -591,6 +603,7 @@ class MainActivity : ComponentActivity() {
                 activeScreen = when (activeScreen) {
                     ActiveScreen.ScanReview -> ActiveScreen.Tabs
                     ActiveScreen.Scanner -> if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
+                    is ActiveScreen.FilePicker -> ActiveScreen.Tabs
                     is ActiveScreen.PdfEditor -> ActiveScreen.Tabs
                     is ActiveScreen.DeletePages -> ActiveScreen.Tabs
                     is ActiveScreen.WatermarkPdf -> ActiveScreen.Tabs
@@ -602,7 +615,7 @@ class MainActivity : ComponentActivity() {
                 currentTab = MainTab.HOME
             }
 
-            val isDark = false
+            val isDark = settings.themeMode == AppThemeMode.DARK
             val view = LocalView.current
             SideEffect {
                 val controller = WindowCompat.getInsetsController(window, view)
@@ -622,22 +635,132 @@ class MainActivity : ComponentActivity() {
                                             onStartScan = { startScanner() },
                                             onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
                                             onMergePdfs = {
-                                                mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Merge PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    multiSelect = true,
+                                                    minSelection = 2,
+                                                    onMultiple = { uris ->
+                                                        scope.launch {
+                                                            val picked = uris.map { docRepo.registerOpenedUri(it) }
+                                                            pendingMergeDocs.clear()
+                                                            pendingMergeDocs.addAll(picked)
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            showMergeDialog = true
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onCompressPdf = { target ->
                                                 if (target != null) {
                                                     compressTargetDoc = target
                                                     showCompressDialog = true
                                                 } else {
-                                                    compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    activeScreen = ActiveScreen.FilePicker(
+                                                        toolTitle = "Compress PDF",
+                                                        fileType = PickerFileType.PDF,
+                                                        onSingle = { uri ->
+                                                            scope.launch {
+                                                                val doc = docRepo.registerOpenedUri(uri)
+                                                                activeScreen = ActiveScreen.Tabs
+                                                                compressTargetDoc = doc
+                                                                showCompressDialog = true
+                                                            }
+                                                        },
+                                                        onBrowseSystem = {
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                        }
+                                                    )
                                                 }
                                             },
                                             onEditPdf = { target ->
                                                 if (target != null) {
                                                     openPdfEditor(target)
                                                 } else {
-                                                    editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    activeScreen = ActiveScreen.FilePicker(
+                                                        toolTitle = "Edit PDF",
+                                                        fileType = PickerFileType.PDF,
+                                                        onSingle = { uri ->
+                                                            scope.launch {
+                                                                val doc = docRepo.registerOpenedUri(uri)
+                                                                openPdfEditor(doc)
+                                                            }
+                                                        },
+                                                        onBrowseSystem = {
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                        }
+                                                    )
                                                 }
+                                            },
+                                            onWordToPdf = {
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Word to PDF",
+                                                    fileType = PickerFileType.WORD,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "Word") { src, dst, prog ->
+                                                            OfficeToPdfConverter.wordToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        wordToPdfLauncher.launch(PickerFileType.WORD.mimeTypes)
+                                                    }
+                                                )
+                                            },
+                                            onPptToPdf = {
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "PPT to PDF",
+                                                    fileType = PickerFileType.PPT,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "PPT") { src, dst, prog ->
+                                                            OfficeToPdfConverter.pptToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        pptToPdfLauncher.launch(PickerFileType.PPT.mimeTypes)
+                                                    }
+                                                )
+                                            },
+                                            onExcelToPdf = {
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Excel to PDF",
+                                                    fileType = PickerFileType.EXCEL,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "Excel") { src, dst, prog ->
+                                                            OfficeToPdfConverter.excelToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        excelToPdfLauncher.launch(PickerFileType.EXCEL.mimeTypes)
+                                                    }
+                                                )
+                                            },
+                                            onSignPdf = {
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Sign PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            openPdfEditor(doc, signMode = true)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        signPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                             onOpenDoc = { openDoc(it) },
@@ -655,57 +778,212 @@ class MainActivity : ComponentActivity() {
                                             onStartScan = { startScanner() },
                                             onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
                                             onWordToPdf = {
-                                                wordToPdfLauncher.launch(
-                                                    arrayOf(
-                                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                        "application/msword",
-                                                        "text/plain",
-                                                        "text/markdown",
-                                                        "application/rtf"
-                                                    )
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Word to PDF",
+                                                    fileType = PickerFileType.WORD,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "Word") { src, dst, prog ->
+                                                            OfficeToPdfConverter.wordToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        wordToPdfLauncher.launch(PickerFileType.WORD.mimeTypes)
+                                                    }
                                                 )
                                             },
                                             onPptToPdf = {
-                                                pptToPdfLauncher.launch(
-                                                    arrayOf(
-                                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                                        "application/vnd.ms-powerpoint"
-                                                    )
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "PPT to PDF",
+                                                    fileType = PickerFileType.PPT,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "PPT") { src, dst, prog ->
+                                                            OfficeToPdfConverter.pptToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        pptToPdfLauncher.launch(PickerFileType.PPT.mimeTypes)
+                                                    }
                                                 )
                                             },
                                             onExcelToPdf = {
-                                                excelToPdfLauncher.launch(
-                                                    arrayOf(
-                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                                        "application/vnd.ms-excel",
-                                                        "text/csv",
-                                                        "text/tab-separated-values"
-                                                    )
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Excel to PDF",
+                                                    fileType = PickerFileType.EXCEL,
+                                                    onSingle = { uri ->
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        runOfficeConvert(uri, "Excel") { src, dst, prog ->
+                                                            OfficeToPdfConverter.excelToPdf(src, dst, prog)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        excelToPdfLauncher.launch(PickerFileType.EXCEL.mimeTypes)
+                                                    }
                                                 )
                                             },
                                             onMergePdfs = {
-                                                mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Merge PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    multiSelect = true,
+                                                    minSelection = 2,
+                                                    onMultiple = { uris ->
+                                                        scope.launch {
+                                                            val picked = uris.map { docRepo.registerOpenedUri(it) }
+                                                            pendingMergeDocs.clear()
+                                                            pendingMergeDocs.addAll(picked)
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            showMergeDialog = true
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onCompressPdf = {
-                                                compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Compress PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            compressTargetDoc = doc
+                                                            showCompressDialog = true
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onEditPdf = {
-                                                editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Edit PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            openPdfEditor(doc)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onDeletePages = {
-                                                deletePagesPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Delete PDF Pages",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                                                            if (f != null && f.exists()) {
+                                                                activeScreen = ActiveScreen.DeletePages(doc, f)
+                                                            } else {
+                                                                Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                                                                activeScreen = ActiveScreen.Tabs
+                                                            }
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        deletePagesPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onSignPdf = {
-                                                signPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Sign PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            openPdfEditor(doc, signMode = true)
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        signPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onWatermarkPdf = {
-                                                watermarkPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Watermark PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                                                            if (f != null && f.exists()) {
+                                                                activeScreen = ActiveScreen.WatermarkPdf(doc, f)
+                                                            } else {
+                                                                Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                                                                activeScreen = ActiveScreen.Tabs
+                                                            }
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        watermarkPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onProtectPdf = {
-                                                protectPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Protect PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            if (f != null && f.exists()) {
+                                                                protectTarget = doc to f
+                                                            } else {
+                                                                Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        protectPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onUnlockPdf = {
-                                                unlockPickerLauncher.launch(arrayOf("application/pdf"))
+                                                activeScreen = ActiveScreen.FilePicker(
+                                                    toolTitle = "Unlock PDF",
+                                                    fileType = PickerFileType.PDF,
+                                                    onSingle = { uri ->
+                                                        scope.launch {
+                                                            val doc = docRepo.registerOpenedUri(uri)
+                                                            val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                                                            activeScreen = ActiveScreen.Tabs
+                                                            if (f != null && f.exists()) {
+                                                                unlockError = null
+                                                                unlockTarget = doc to f
+                                                            } else {
+                                                                Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    },
+                                                    onBrowseSystem = {
+                                                        activeScreen = ActiveScreen.Tabs
+                                                        unlockPickerLauncher.launch(arrayOf("application/pdf"))
+                                                    }
+                                                )
                                             },
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                             onSeeAllFiles = { currentTab = MainTab.FILES }
@@ -897,6 +1175,21 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onBack = { activeScreen = ActiveScreen.Tabs }
+                            )
+                        }
+
+                        is ActiveScreen.FilePicker -> {
+                            DeviceFilePickerScreen(
+                                fileType = screen.fileType,
+                                toolTitle = screen.toolTitle,
+                                multiSelect = screen.multiSelect,
+                                minSelection = screen.minSelection,
+                                appScansDir = docRepo.scansDir,
+                                indexedDocs = documents,
+                                onFilePicked = screen.onSingle,
+                                onFilesPicked = screen.onMultiple,
+                                onBrowseSystem = screen.onBrowseSystem,
                                 onBack = { activeScreen = ActiveScreen.Tabs }
                             )
                         }
@@ -1377,6 +1670,15 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    // Mandatory one-click Gmail sign-in gate
+                    if (settings.backupEmail.isBlank()) {
+                        GmailSignInGateScreen(
+                            onSignedIn = { email ->
+                                settingsRepo.update { it.copy(backupEmail = email) }
+                            }
+                        )
+                    }
+
                     // Brief sleek launch splash showing F-Suite logo & "By Abhijnan" for 1 full second
                     var showSplash by remember { mutableStateOf(true) }
                     LaunchedEffect(Unit) {
@@ -1451,8 +1753,9 @@ private fun BottomDockBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
-    // Transparently overlapping container so the large circular Scan button rises cleanly above the bar!
+    // Transparently overlapping container so the prominent Scan button floats cleanly above the dock
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1469,7 +1772,7 @@ private fun BottomDockBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 DockTabItem(
@@ -1479,8 +1782,8 @@ private fun BottomDockBar(
                     modifier = Modifier.weight(1f)
                 ) { onTabSelected(MainTab.HOME) }
 
-                // Center gap reserved for the large floating Scan button
-                Spacer(Modifier.width(96.dp))
+                // Generous center gap reserved for the 40% larger floating Scan button
+                Spacer(Modifier.width(124.dp))
 
                 DockTabItem(
                     icon = Icons.Outlined.GridView,
@@ -1491,29 +1794,55 @@ private fun BottomDockBar(
             }
         }
 
-        // Large prominent floating circular BrandVolt Scan button overlapping the bar border
+        // Flagship floating BrandVolt Scan button (+40%: 66dp -> 92dp) with crisp depth & tactile feedback
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 26.dp)
-                .size(66.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(BrandVolt.copy(alpha = 0.92f))
-                .border(
-                    width = 3.5.dp,
-                    color = colors.surface.copy(alpha = 0.72f),
+                .padding(bottom = 14.dp)
+                .size(92.dp)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(
+                            BrandVolt.copy(alpha = 0.98f),
+                            BrandVolt.copy(alpha = 0.88f)
+                        )
+                    ),
                     shape = androidx.compose.foundation.shape.CircleShape
                 )
-                .clickable { onScanClick() },
+                .border(
+                    width = 4.dp,
+                    color = colors.surface.copy(alpha = 0.82f),
+                    shape = androidx.compose.foundation.shape.CircleShape
+                )
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .clickable {
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    onScanClick()
+                },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Outlined.DocumentScanner,
-                contentDescription = "Scan",
-                tint = BrandVoltDarkText,
-                modifier = Modifier.size(30.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DocumentScanner,
+                    contentDescription = "Scan",
+                    tint = BrandVoltDarkText,
+                    modifier = Modifier.size(34.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Scan",
+                    color = BrandVoltDarkText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.2.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

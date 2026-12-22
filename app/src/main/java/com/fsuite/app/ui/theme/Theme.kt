@@ -98,29 +98,29 @@ data class ExtendedColors(
 val LocalExtendedColors = staticCompositionLocalOf {
     ExtendedColors(
         isDark = true,
-        rowIconTint = Color(0xFFD4D4D8),
-        dividerColor = Color(0x16FFFFFF),
-        cardBorder = Color(0x18FFFFFF),
-        subtleValueText = Color(0xFF8E8E93),
+        rowIconTint = Color(0xFFCBD5E1),
+        dividerColor = Color(0xFF1D222D),
+        cardBorder = Color(0xFF232834),
+        subtleValueText = Color(0xFF94A0B4),
         accentInteractive = BrandVolt,
         switchCheckedTrack = BrandVolt,
         switchCheckedThumb = BrandVoltDarkText,
-        elevatedSurface = Color(0xFF141417)
+        elevatedSurface = Color(0xFF171B24)
     )
 }
 
 private val SubtleDarkScheme = darkColorScheme(
     primary = BrandVolt,
     onPrimary = BrandVoltDarkText,
-    secondary = Color(0xFFE4E4E7),
-    onSecondary = Color(0xFF000000),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFF4F4F5),
-    surface = Color(0xFF0C0C0E),
-    onSurface = Color(0xFFF4F4F5),
-    surfaceVariant = Color(0xFF18181B),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    error = Color(0xFFEF4444)
+    secondary = Color(0xFFE2E8F0),
+    onSecondary = Color(0xFF0A0C10),
+    background = Color(0xFF0A0C10),
+    onBackground = Color(0xFFF3F4F6),
+    surface = Color(0xFF12151C),
+    onSurface = Color(0xFFECEEF2),
+    surfaceVariant = Color(0xFF1A1E28),
+    onSurfaceVariant = Color(0xFF94A0B4),
+    error = Color(0xFFF87171)
 )
 
 private val SubtleLightScheme = lightColorScheme(
@@ -139,14 +139,14 @@ private val SubtleLightScheme = lightColorScheme(
 
 private val DarkExtended = ExtendedColors(
     isDark = true,
-    rowIconTint = Color(0xFFD4D4D8),
-    dividerColor = Color(0x16FFFFFF),
-    cardBorder = Color(0x18FFFFFF),
-    subtleValueText = Color(0xFF8E8E93),
+    rowIconTint = Color(0xFFCBD5E1),
+    dividerColor = Color(0xFF1D222D),
+    cardBorder = Color(0xFF232834),
+    subtleValueText = Color(0xFF94A0B4),
     accentInteractive = BrandVolt,
     switchCheckedTrack = BrandVolt,
     switchCheckedThumb = BrandVoltDarkText,
-    elevatedSurface = Color(0xFF141417)
+    elevatedSurface = Color(0xFF171B24)
 )
 
 private val LightExtended = ExtendedColors(

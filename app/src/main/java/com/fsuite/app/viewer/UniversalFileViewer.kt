@@ -371,13 +371,20 @@ private fun PdfDocumentViewer(
                     .fillMaxSize()
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onDoubleTap = {
+                            onDoubleTap = { tapOffset ->
                                 if (scrollScale > 1.05f) {
                                     scrollScale = 1f
                                     scrollOffsetX = 0f
                                     scrollOffsetY = 0f
                                 } else {
-                                    scrollScale = 2.2f
+                                    val targetScale = 2.4f
+                                    val maxX = (size.width * (targetScale - 1f)) * 0.5f
+                                    val maxY = (size.height * (targetScale - 1f)) * 0.5f
+                                    val dx = (size.width / 2f - tapOffset.x) * (targetScale - 1f)
+                                    val dy = (size.height / 2f - tapOffset.y) * (targetScale - 1f)
+                                    scrollScale = targetScale
+                                    scrollOffsetX = dx.coerceIn(-maxX, maxX)
+                                    scrollOffsetY = dy.coerceIn(-maxY, maxY)
                                 }
                             }
                         )
@@ -385,13 +392,15 @@ private fun PdfDocumentViewer(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            var totalPan = 0f
+                            val slop = viewConfiguration.touchSlop
                             do {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 || scrollScale > 1.03f) {
+                                if (pressedCount >= 2) {
                                     val zoomChange = event.calculateZoom()
                                     val panChange = event.calculatePan()
-                                    if (zoomChange != 1f || (pressedCount == 1 && scrollScale > 1.03f)) {
+                                    if (zoomChange != 1f || panChange != androidx.compose.ui.geometry.Offset.Zero) {
                                         val nextScale = (scrollScale * zoomChange).coerceIn(1f, 4.0f)
                                         scrollScale = nextScale
                                         if (nextScale <= 1.02f) {
@@ -404,6 +413,17 @@ private fun PdfDocumentViewer(
                                             scrollOffsetX = (scrollOffsetX + panChange.x).coerceIn(-maxX, maxX)
                                             scrollOffsetY = (scrollOffsetY + panChange.y).coerceIn(-maxY, maxY)
                                         }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } else if (scrollScale > 1.03f && pressedCount == 1) {
+                                    val panChange = event.calculatePan()
+                                    totalPan += panChange.getDistance()
+                                    // Only consume once past touchSlop so double-tap zoom-out always works!
+                                    if (totalPan > slop) {
+                                        val maxX = (size.width * (scrollScale - 1f)) * 0.5f
+                                        val maxY = (size.height * (scrollScale - 1f)) * 0.5f
+                                        scrollOffsetX = (scrollOffsetX + panChange.x).coerceIn(-maxX, maxX)
+                                        scrollOffsetY = (scrollOffsetY + panChange.y).coerceIn(-maxY, maxY)
                                         event.changes.forEach { it.consume() }
                                     }
                                 }
@@ -593,11 +613,22 @@ private fun ZoomablePdfPage(
             .padding(horizontal = 8.dp, vertical = 10.dp)
             .pointerInput(pageIndex, zoomState.scale) {
                 detectTapGestures(
-                    onDoubleTap = {
+                    onDoubleTap = { tapOffset ->
                         if (zoomState.scale > 1.05f) {
                             onZoomChange(PdfPageZoomState())
                         } else {
-                            onZoomChange(PdfPageZoomState(scale = 2.4f))
+                            val targetScale = 2.4f
+                            val maxX = (size.width * (targetScale - 1f)) * 0.5f
+                            val maxY = (size.height * (targetScale - 1f)) * 0.5f
+                            val dx = (size.width / 2f - tapOffset.x) * (targetScale - 1f)
+                            val dy = (size.height / 2f - tapOffset.y) * (targetScale - 1f)
+                            onZoomChange(
+                                PdfPageZoomState(
+                                    scale = targetScale,
+                                    offsetX = dx.coerceIn(-maxX, maxX),
+                                    offsetY = dy.coerceIn(-maxY, maxY)
+                                )
+                            )
                         }
                     }
                 )
@@ -695,8 +726,7 @@ private fun PdfOverviewCard(
             .fillMaxWidth()
             .aspectRatio(aspect)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color.White)
-            .clickable(onClick = onTap),
+            .background(Color.White),
         contentAlignment = Alignment.Center
     ) {
         val b = bitmap

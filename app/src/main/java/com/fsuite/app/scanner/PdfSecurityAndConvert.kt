@@ -691,6 +691,7 @@ object OfficeToPdfConverter {
     ): File = withContext(Dispatchers.IO) {
         outputFile.parentFile?.mkdirs()
         val ext = inputFile.extension.lowercase(Locale.US)
+        require(ext != "doc") { "Legacy .doc format is not supported. Please save as .docx first." }
         val blocks: List<WordBlock> = if (ext == "docx") {
             try {
                 OfficeParsers.parseDocx(inputFile)
@@ -847,6 +848,8 @@ object OfficeToPdfConverter {
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
         outputFile.parentFile?.mkdirs()
+        val ext = inputFile.extension.lowercase(Locale.US)
+        require(ext != "ppt") { "Legacy .ppt format is not supported. Please save as .pptx first." }
         val slides = try { OfficeParsers.parsePptx(inputFile) } catch (_: Exception) { emptyList() }
         require(slides.isNotEmpty()) { "Could not read slides from this PowerPoint file." }
 
@@ -960,6 +963,7 @@ object OfficeToPdfConverter {
     ): File = withContext(Dispatchers.IO) {
         outputFile.parentFile?.mkdirs()
         val ext = inputFile.extension.lowercase(Locale.US)
+        require(ext != "xls") { "Legacy .xls format is not supported. Please save as .xlsx or .csv first." }
         val workbook = when (ext) {
             "csv" -> OfficeParsers.parseCsv(inputFile, ',')
             "tsv" -> OfficeParsers.parseCsv(inputFile, '\t')
