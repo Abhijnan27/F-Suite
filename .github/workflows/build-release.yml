@@ -1,0 +1,81 @@
+name: Build & Release F Suite APK
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'version.json'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Read app version
+        id: ver
+        run: |
+          VC=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts)
+          VN=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VN" >> "$GITHUB_OUTPUT"
+
+      - name: Build Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk F-Suite.apk
+          SIZE=$(stat -c%s F-Suite.apk)
+          echo "apk_size=$SIZE" >> "$GITHUB_ENV"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: F-Suite-apk
+          path: F-Suite.apk
+
+      - name: Create/Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version_name }}
+          name: F Suite v${{ steps.ver.outputs.version_name }}
+          files: F-Suite.apk
+          body: "Automated build of F Suite v${{ steps.ver.outputs.version_name }} (build ${{ steps.ver.outputs.version_code }}). In-app updates sync automatically."
+
+      - name: Update version.json for in-app OTA
+        run: |
+          cat <<EOF > version.json
+          {
+            "versionCode": ${{ steps.ver.outputs.version_code }},
+            "versionName": "${{ steps.ver.outputs.version_name }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.version_name }}/F-Suite.apk",
+            "sizeBytes": ${{ env.apk_size }},
+            "releaseNotes": "$(git log -1 --pretty=%s | sed 's/"/\\"/g')"
+          }
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.json
+          git diff --cached --quiet || git commit -m "chore: update version.json for v${{ steps.ver.outputs.version_name }}"
+          git push

@@ -1,0 +1,491 @@
+package com.fsuite.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.fsuite.app.data.AppSettingsRepository
+import com.fsuite.app.data.DocumentRepository
+import com.fsuite.app.data.PdfPageSize
+import com.fsuite.app.model.DocItem
+import com.fsuite.app.scanner.DocQuad
+import com.fsuite.app.scanner.DocumentEdgeDetector
+import com.fsuite.app.scanner.DocumentProcessor
+import com.fsuite.app.scanner.PdfBuilder
+import com.fsuite.app.scanner.ScannedPage
+import com.fsuite.app.ui.FilesVaultScreen
+import com.fsuite.app.ui.HomeScreen
+import com.fsuite.app.ui.ScanReviewScreen
+import com.fsuite.app.ui.ScannerScreen
+import com.fsuite.app.ui.SettingsScreen
+import com.fsuite.app.ui.components.UpdateDialog
+import com.fsuite.app.ui.theme.BrandVolt
+import com.fsuite.app.ui.theme.BrandVoltDarkText
+import com.fsuite.app.ui.theme.FSuiteTheme
+import com.fsuite.app.ui.theme.LocalExtendedColors
+import com.fsuite.app.update.AppUpdater
+import com.fsuite.app.update.UpdateCheckResult
+import com.fsuite.app.update.UpdateInfo
+import com.fsuite.app.viewer.UniversalFileViewerScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class MainTab { HOME, FILES, SETTINGS }
+
+private sealed interface ActiveScreen {
+    data object Tabs : ActiveScreen
+    data object Scanner : ActiveScreen
+    data object ScanReview : ActiveScreen
+    data class Viewer(val doc: DocItem) : ActiveScreen
+}
+
+class MainActivity : ComponentActivity() {
+
+    private val incomingUri = mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIntent(intent)
+
+        setContent {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val settingsRepo = remember { AppSettingsRepository(context.applicationContext) }
+            val docRepo = remember { DocumentRepository(context.applicationContext) }
+
+            val settings by settingsRepo.settings.collectAsState()
+            val documents by docRepo.documents.collectAsState()
+
+            var currentTab by remember { mutableStateOf(MainTab.HOME) }
+            var activeScreen by remember { mutableStateOf<ActiveScreen>(ActiveScreen.Tabs) }
+
+            // Multi-page scan session
+            val scanPages = remember { mutableStateListOf<ScannedPage>() }
+            var isSavingPdf by remember { mutableStateOf(false) }
+            var saveProgressText by remember { mutableStateOf("") }
+            var saveProgressFraction by remember { mutableFloatStateOf(0f) }
+
+            // Viewer state
+            var viewerFile by remember { mutableStateOf<File?>(null) }
+            var viewerLoading by remember { mutableStateOf(false) }
+            var viewerError by remember { mutableStateOf<String?>(null) }
+
+            // OTA Update state
+            var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+            var isCheckingUpdate by remember { mutableStateOf(false) }
+            var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+
+            fun openDoc(doc: DocItem) {
+                activeScreen = ActiveScreen.Viewer(doc)
+                viewerFile = null
+                viewerError = null
+                viewerLoading = true
+                scope.launch {
+                    val file = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (file != null && file.exists()) {
+                        viewerFile = file
+                    } else {
+                        viewerError = "Could not access this file. It may have been moved or deleted."
+                    }
+                    viewerLoading = false
+                }
+            }
+
+            fun openUri(uri: Uri) {
+                scope.launch {
+                    val item = docRepo.registerOpenedUri(uri)
+                    openDoc(item)
+                }
+            }
+
+            fun shareDoc(doc: DocItem, cachedFile: File? = null) {
+                try {
+                    val f = cachedFile ?: docRepo.getFileForDoc(doc)
+                    val uri = if (f != null && f.exists()) {
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                    } else {
+                        Uri.parse(doc.uriString)
+                    }
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = doc.mimeType.ifBlank { "*/*" }
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Share ${doc.name}"))
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Unable to share this file.", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            val filePickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) openUri(uri)
+            }
+
+            val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    activeScreen = ActiveScreen.Scanner
+                } else {
+                    Toast.makeText(context, "Camera permission is required to scan documents.", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            fun startScanner() {
+                val hasPerm = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPerm) {
+                    activeScreen = ActiveScreen.Scanner
+                } else {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
+
+            // Load vault & silent OTA check on startup
+            LaunchedEffect(Unit) {
+                docRepo.refresh()
+                val update = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE)
+                if (update != null) {
+                    availableUpdate = update
+                }
+            }
+
+            // Handle external ACTION_VIEW file opens
+            val extUri = incomingUri.value
+            LaunchedEffect(extUri) {
+                if (extUri != null) {
+                    incomingUri.value = null
+                    openUri(extUri)
+                }
+            }
+
+            // Clean back navigation
+            BackHandler(enabled = activeScreen != ActiveScreen.Tabs) {
+                activeScreen = when (activeScreen) {
+                    ActiveScreen.ScanReview -> ActiveScreen.Tabs
+                    ActiveScreen.Scanner -> if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
+                    is ActiveScreen.Viewer -> ActiveScreen.Tabs
+                    ActiveScreen.Tabs -> ActiveScreen.Tabs
+                }
+            }
+
+            FSuiteTheme(themeMode = settings.themeMode) {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    when (val screen = activeScreen) {
+                        ActiveScreen.Tabs -> {
+                            when (currentTab) {
+                                MainTab.HOME -> HomeScreen(
+                                    documents = documents,
+                                    onStartScan = { startScanner() },
+                                    onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                    onOpenDoc = { openDoc(it) },
+                                    onShareDoc = { shareDoc(it) },
+                                    onRenameDoc = { doc, name ->
+                                        scope.launch { docRepo.renameInternalScan(doc, name) }
+                                    },
+                                    onDeleteDoc = { doc ->
+                                        scope.launch { docRepo.deleteDocument(doc) }
+                                    },
+                                    onSeeAllFiles = { currentTab = MainTab.FILES }
+                                )
+                                MainTab.FILES -> FilesVaultScreen(
+                                    documents = documents,
+                                    onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                    onOpenDoc = { openDoc(it) },
+                                    onShareDoc = { shareDoc(it) },
+                                    onRenameDoc = { doc, name ->
+                                        scope.launch { docRepo.renameInternalScan(doc, name) }
+                                    },
+                                    onDeleteDoc = { doc ->
+                                        scope.launch { docRepo.deleteDocument(doc) }
+                                    }
+                                )
+                                MainTab.SETTINGS -> SettingsScreen(
+                                    settings = settings,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    updateStatusMessage = updateStatusMsg,
+                                    onUpdateSettings = { settingsRepo.update(it) },
+                                    onCheckUpdates = {
+                                        isCheckingUpdate = true
+                                        updateStatusMsg = "Checking GitHub Releases..."
+                                        scope.launch {
+                                            when (val res = AppUpdater.checkForUpdateResult(BuildConfig.VERSION_CODE)) {
+                                                is UpdateCheckResult.Available -> {
+                                                    availableUpdate = res.info
+                                                    updateStatusMsg = "Update v${res.info.versionName} available!"
+                                                }
+                                                UpdateCheckResult.UpToDate -> {
+                                                    updateStatusMsg = "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                                                }
+                                                UpdateCheckResult.Error -> {
+                                                    updateStatusMsg = "Could not check right now. Check connection."
+                                                }
+                                            }
+                                            isCheckingUpdate = false
+                                        }
+                                    }
+                                )
+                            }
+
+                            // Floating slick bottom navigation dock
+                            BottomDockBar(
+                                currentTab = currentTab,
+                                onTabSelected = { currentTab = it },
+                                onScanClick = { startScanner() },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                            )
+                        }
+
+                        ActiveScreen.Scanner -> {
+                            ScannerScreen(
+                                settings = settings,
+                                pages = scanPages,
+                                tempDir = docRepo.tempScansDir,
+                                onPageCaptured = { page -> scanPages.add(page) },
+                                onReviewPages = { activeScreen = ActiveScreen.ScanReview },
+                                onClose = {
+                                    activeScreen = if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
+                                }
+                            )
+                        }
+
+                        ActiveScreen.ScanReview -> {
+                            ScanReviewScreen(
+                                pages = scanPages,
+                                defaultPageSize = settings.defaultPageSize,
+                                isSavingPdf = isSavingPdf,
+                                saveProgressText = saveProgressText,
+                                saveProgressFraction = saveProgressFraction,
+                                onUpdatePage = { updated ->
+                                    val idx = scanPages.indexOfFirst { it.id == updated.id }
+                                    if (idx >= 0) scanPages[idx] = updated
+                                },
+                                onDeletePage = { id ->
+                                    val idx = scanPages.indexOfFirst { it.id == id }
+                                    if (idx >= 0) scanPages.removeAt(idx)
+                                    if (scanPages.isEmpty()) activeScreen = ActiveScreen.Tabs
+                                },
+                                onKeepScanning = { startScanner() },
+                                onSavePdf = { baseName, pageSize ->
+                                    if (scanPages.isEmpty() || isSavingPdf) return@ScanReviewScreen
+                                    isSavingPdf = true
+                                    saveProgressFraction = 0.05f
+                                    saveProgressText = "Enhancing pages..."
+                                    scope.launch {
+                                        try {
+                                            val clean = baseName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "FSuite_Scan" }
+                                            var outFile = File(docRepo.scansDir, "$clean.pdf")
+                                            var n = 1
+                                            while (outFile.exists()) {
+                                                outFile = File(docRepo.scansDir, "$clean ($n).pdf")
+                                                n++
+                                            }
+                                            val snapshot = scanPages.toList()
+                                            PdfBuilder.createPdfFromPages(
+                                                pages = snapshot,
+                                                outputFile = outFile,
+                                                pageSize = pageSize
+                                            ) { cur, total ->
+                                                saveProgressText = "Building PDF ($cur / $total)..."
+                                                saveProgressFraction = cur.toFloat() / total.coerceAtLeast(1)
+                                            }
+                                            val savedDoc = docRepo.registerSavedScan(outFile, snapshot.size)
+                                            scanPages.clear()
+                                            Toast.makeText(context, "Saved to Documents/F Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            openDoc(savedDoc)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Failed to save PDF: ${e.message}", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            isSavingPdf = false
+                                            saveProgressFraction = 0f
+                                        }
+                                    }
+                                },
+                                onBack = { activeScreen = ActiveScreen.Tabs }
+                            )
+                        }
+
+                        is ActiveScreen.Viewer -> {
+                            UniversalFileViewerScreen(
+                                doc = screen.doc,
+                                cachedFile = viewerFile,
+                                isLoading = viewerLoading,
+                                errorMessage = viewerError,
+                                onBack = { activeScreen = ActiveScreen.Tabs },
+                                onShare = { d, f -> shareDoc(d, f) },
+                                onConvertImageToPdf = { imgFile ->
+                                    scope.launch {
+                                        val page = withContext(Dispatchers.IO) {
+                                            val bytes = imgFile.readBytes()
+                                            val raw = DocumentProcessor.saveRawCapture(bytes, 0, docRepo.tempScansDir)
+                                            val bmp = DocumentProcessor.decodeFileBounded(raw, 480)
+                                            val quad = if (bmp != null) {
+                                                DocumentEdgeDetector.detectFromBitmap(bmp).also { bmp.recycle() }
+                                            } else DocQuad.defaultInset(0.03f)
+                                            ScannedPage(rawFile = raw, quad = quad, filter = settings.defaultFilter)
+                                        }
+                                        scanPages.clear()
+                                        scanPages.add(page)
+                                        activeScreen = ActiveScreen.ScanReview
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    // Dynamic OTA Update Dialog
+                    availableUpdate?.let { info ->
+                        UpdateDialog(
+                            updateInfo = info,
+                            onDismiss = { availableUpdate = null }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { uri ->
+                incomingUri.value = uri
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomDockBar(
+    currentTab: MainTab,
+    onTabSelected: (MainTab) -> Unit,
+    onScanClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .background(colors.surface.copy(alpha = 0.96f))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(26.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DockTabItem(Icons.Outlined.Home, "Home", currentTab == MainTab.HOME) { onTabSelected(MainTab.HOME) }
+        DockTabItem(Icons.Outlined.Folder, "Files", currentTab == MainTab.FILES) { onTabSelected(MainTab.FILES) }
+
+        // Signature BrandVolt Scan pill
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(BrandVolt)
+                .clickable { onScanClick() }
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.DocumentScanner, "Scan", tint = BrandVoltDarkText, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Scan", color = BrandVoltDarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+
+        DockTabItem(Icons.Outlined.Settings, "Settings", currentTab == MainTab.SETTINGS) { onTabSelected(MainTab.SETTINGS) }
+    }
+}
+
+@Composable
+private fun DockTabItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val ext = LocalExtendedColors.current
+    val tint = if (selected) BrandVolt else ext.subtleValueText
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}

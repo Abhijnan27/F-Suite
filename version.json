@@ -1,0 +1,7 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.0.0/F-Suite.apk",
+  "sizeBytes": 2753963,
+  "releaseNotes": "Initial release of F Suite: auto-scan document camera with perspective crop & Magic Color PDF export, plus built-in offline viewers for PDF, Excel, Word, PowerPoint, Text, Code, Images, and ZIP archives."
+}

@@ -1,0 +1,432 @@
+package com.fsuite.app.scanner
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PointF
+import androidx.exifinterface.media.ExifInterface
+import com.fsuite.app.data.ScanFilter
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+data class ScannedPage(
+    val id: String = UUID.randomUUID().toString(),
+    val rawFile: File,
+    val quad: DocQuad,
+    val filter: ScanFilter = ScanFilter.MAGIC_COLOR,
+    val rotationSteps: Int = 0, // multiples of 90 deg
+    val brightness: Float = 0f, // -0.5..0.5
+    val contrast: Float = 0f    // -0.5..0.5
+)
+
+object DocumentProcessor {
+
+    private const val MAX_DECODE_DIM = 2200
+    private const val MAX_ENHANCED_DIM = 2000
+
+    fun saveRawCapture(
+        jpegBytes: ByteArray,
+        rotationHintDegrees: Int,
+        outputDir: File
+    ): File {
+        if (!outputDir.exists()) outputDir.mkdirs()
+        val decoded = decodeUprightBitmap(jpegBytes, rotationHintDegrees, MAX_DECODE_DIM)
+        val outFile = File(outputDir, "raw_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+        FileOutputStream(outFile).use { fos ->
+            decoded.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+        }
+        decoded.recycle()
+        return outFile
+    }
+
+    fun decodeUprightBitmap(
+        jpegBytes: ByteArray,
+        rotationHintDegrees: Int = 0,
+        maxDim: Int = MAX_DECODE_DIM
+    ): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, bounds)
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val raw = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+            ?: throw IllegalStateException("Could not decode image")
+
+        val exifRot = try {
+            val exif = ExifInterface(ByteArrayInputStream(jpegBytes))
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        } catch (_: Exception) {
+            0
+        }
+        val totalRot = if (exifRot != 0) exifRot else rotationHintDegrees
+        return if (totalRot != 0) rotateBitmap(raw, totalRot.toFloat(), recycleSource = true) else raw
+    }
+
+    fun decodeFileBounded(file: File, maxDim: Int = MAX_DECODE_DIM): Bitmap? {
+        if (!file.exists()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    private fun computeInSampleSize(w: Int, h: Int, maxDim: Int): Int {
+        var sample = 1
+        val largest = max(w, h)
+        while (largest / sample > maxDim * 1.4f) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    fun rotateBitmap(source: Bitmap, degrees: Float, recycleSource: Boolean = false): Bitmap {
+        val norm = ((degrees % 360f) + 360f) % 360f
+        if (norm == 0f) return source
+        val m = Matrix().apply { postRotate(norm) }
+        val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, m, true)
+        if (recycleSource && rotated !== source) source.recycle()
+        return rotated
+    }
+
+    /**
+     * Performs a crisp 4-point perspective warp (homography) from normalized [0..1] quad
+     * into a flat rectangular bitmap, followed by rotation, enhancement filter, and tone adjustments.
+     */
+    fun renderProcessedPage(
+        page: ScannedPage,
+        maxDim: Int = MAX_ENHANCED_DIM
+    ): Bitmap? {
+        val src = decodeFileBounded(page.rawFile, maxDim = maxDim) ?: return null
+        val warped = warpPerspective(src, page.quad, maxDim)
+        if (warped !== src) src.recycle()
+
+        val rotated = if (page.rotationSteps % 4 != 0) {
+            rotateBitmap(warped, (page.rotationSteps % 4) * 90f, recycleSource = true)
+        } else {
+            warped
+        }
+
+        val filtered = applyFilter(rotated, page.filter)
+        if (filtered !== rotated) rotated.recycle()
+
+        return if (page.brightness != 0f || page.contrast != 0f) {
+            applyBrightnessContrast(filtered, page.brightness, page.contrast).also {
+                if (it !== filtered) filtered.recycle()
+            }
+        } else {
+            filtered
+        }
+    }
+
+    fun warpPerspective(src: Bitmap, quad: DocQuad, maxDim: Int = MAX_ENHANCED_DIM): Bitmap {
+        val w = src.width.toFloat()
+        val h = src.height.toFloat()
+
+        val tl = PointF(quad.topLeft.x * w, quad.topLeft.y * h)
+        val tr = PointF(quad.topRight.x * w, quad.topRight.y * h)
+        val br = PointF(quad.bottomRight.x * w, quad.bottomRight.y * h)
+        val bl = PointF(quad.bottomLeft.x * w, quad.bottomLeft.y * h)
+
+        val topW = hypot(tr.x - tl.x, tr.y - tl.y)
+        val botW = hypot(br.x - bl.x, br.y - bl.y)
+        val leftH = hypot(bl.x - tl.x, bl.y - tl.y)
+        val rightH = hypot(br.x - tr.x, br.y - tr.y)
+
+        var outW = max(topW, botW).roundToInt().coerceAtLeast(100)
+        var outH = max(leftH, rightH).roundToInt().coerceAtLeast(100)
+
+        val scale = min(1f, maxDim.toFloat() / max(outW, outH).toFloat())
+        outW = (outW * scale).roundToInt().coerceAtLeast(100)
+        outH = (outH * scale).roundToInt().coerceAtLeast(100)
+
+        val srcPts = floatArrayOf(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y)
+        val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+
+        val matrix = Matrix()
+        val ok = matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)
+        if (!ok) {
+            return Bitmap.createScaledBitmap(src, outW, outH, true)
+        }
+
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(src, matrix, paint)
+        return out
+    }
+
+    /**
+     * Adobe Scan-grade document filters:
+     * - MAGIC_COLOR: Local background illumination normalization (removes shadows & turns paper crisp white
+     *   while keeping blue ink, stamps, highlights, and logos rich and vivid!).
+     * - AUTO_BW: Adaptive crisp black-and-white document scan.
+     * - GRAYSCALE: Balanced clean monochrome.
+     * - HIGH_CONTRAST: Punchy readability for receipts & faint pencil.
+     * - ORIGINAL: Clean untouched perspective crop.
+     */
+    fun applyFilter(src: Bitmap, filter: ScanFilter): Bitmap {
+        return when (filter) {
+            ScanFilter.ORIGINAL -> src.copy(Bitmap.Config.ARGB_8888, false)
+            ScanFilter.GRAYSCALE -> applyColorMatrix(src, grayscaleContrastMatrix(1.18f, -12f))
+            ScanFilter.HIGH_CONTRAST -> applyColorMatrix(src, highContrastMatrix(1.62f, -45f))
+            ScanFilter.MAGIC_COLOR -> applyMagicColor(src)
+            ScanFilter.AUTO_BW -> applyAdaptiveBw(src)
+        }
+    }
+
+    private fun applyMagicColor(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        // Estimate local paper illumination grid (downsampled ~24x24 max-percentile background map)
+        val gridW = 16
+        val gridH = 16
+        val cellW = max(1, w / gridW)
+        val cellH = max(1, h / gridH)
+        val bgR = FloatArray(gridW * gridH)
+        val bgG = FloatArray(gridW * gridH)
+        val bgB = FloatArray(gridW * gridH)
+
+        for (gy in 0 until gridH) {
+            val y0 = gy * cellH
+            val y1 = min(h, if (gy == gridH - 1) h else y0 + cellH)
+            for (gx in 0 until gridW) {
+                val x0 = gx * cellW
+                val x1 = min(w, if (gx == gridW - 1) w else x0 + cellW)
+                // Estimate paper white using top-brightness pixels in cell (robust against shadows & ink)
+                val step = max(1, min(x1 - x0, y1 - y0) / 8)
+                var maxLum = 0
+                var bestR = 240
+                var bestG = 240
+                var bestB = 240
+                for (y in y0 until y1 step step) {
+                    val row = y * w
+                    for (x in x0 until x1 step step) {
+                        val p = pixels[row + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        val l = r * 30 + g * 59 + b * 11
+                        if (l > maxLum) {
+                            maxLum = l
+                            bestR = r
+                            bestG = g
+                            bestB = b
+                        }
+                    }
+                }
+                val idx = gy * gridW + gx
+                bgR[idx] = bestR.coerceAtLeast(110).toFloat()
+                bgG[idx] = bestG.coerceAtLeast(110).toFloat()
+                bgB[idx] = bestB.coerceAtLeast(110).toFloat()
+            }
+        }
+
+        // Bilinear white-balance + shadow removal + gentle S-curve boost
+        for (y in 0 until h) {
+            val fy = (y.toFloat() / cellH - 0.5f).coerceIn(0f, (gridH - 1).toFloat())
+            val gy0 = fy.toInt()
+            val gy1 = min(gridH - 1, gy0 + 1)
+            val wy = fy - gy0
+            val row = y * w
+
+            for (x in 0 until w) {
+                val fx = (x.toFloat() / cellW - 0.5f).coerceIn(0f, (gridW - 1).toFloat())
+                val gx0 = fx.toInt()
+                val gx1 = min(gridW - 1, gx0 + 1)
+                val wx = fx - gx0
+
+                val i00 = gy0 * gridW + gx0
+                val i10 = gy0 * gridW + gx1
+                val i01 = gy1 * gridW + gx0
+                val i11 = gy1 * gridW + gx1
+
+                val lr = lerp2(bgR[i00], bgR[i10], bgR[i01], bgR[i11], wx, wy)
+                val lg = lerp2(bgG[i00], bgG[i10], bgG[i01], bgG[i11], wx, wy)
+                val lb = lerp2(bgB[i00], bgB[i10], bgB[i01], bgB[i11], wx, wy)
+
+                val p = pixels[row + x]
+                val r = ((p shr 16) and 0xFF).toFloat()
+                val g = ((p shr 8) and 0xFF).toFloat()
+                val b = (p and 0xFF).toFloat()
+
+                // Normalize relative to local paper color -> lifts shadows to pure white
+                var nr = (r / lr) * 255f
+                var ng = (g / lg) * 255f
+                var nb = (b / lb) * 255f
+
+                // Push near-white paper pixels cleanly to 255, crisp up dark ink
+                val lum = (nr * 0.299f + ng * 0.587f + nb * 0.114f)
+                if (lum > 218f) {
+                    val push = ((lum - 218f) / 37f).coerceIn(0f, 1f)
+                    nr += (255f - nr) * push * 0.92f
+                    ng += (255f - ng) * push * 0.92f
+                    nb += (255f - nb) * push * 0.92f
+                } else {
+                    // Subtle contrast boost for ink & color clarity
+                    nr = (nr - 115f) * 1.18f + 115f
+                    ng = (ng - 115f) * 1.18f + 115f
+                    nb = (nb - 115f) * 1.18f + 115f
+                }
+
+                pixels[row + x] = Color.rgb(
+                    nr.toInt().coerceIn(0, 255),
+                    ng.toInt().coerceIn(0, 255),
+                    nb.toInt().coerceIn(0, 255)
+                )
+            }
+        }
+
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun applyAdaptiveBw(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val lum = IntArray(w * h)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            lum[i] = (r * 30 + g * 59 + b * 11) / 100
+        }
+
+        // Fast integral image for adaptive local thresholding (Bradley-Roth algorithm)
+        val integral = LongArray((w + 1) * (h + 1))
+        val iw = w + 1
+        for (y in 0 until h) {
+            var rowSum = 0L
+            val srcRow = y * w
+            val dstRow = (y + 1) * iw
+            val prevRow = y * iw
+            for (x in 0 until w) {
+                rowSum += lum[srcRow + x]
+                integral[dstRow + x + 1] = integral[prevRow + x + 1] + rowSum
+            }
+        }
+
+        val radius = max(12, min(w, h) / 28)
+        for (y in 0 until h) {
+            val y1 = max(0, y - radius)
+            val y2 = min(h - 1, y + radius)
+            val srcRow = y * w
+            for (x in 0 until w) {
+                val x1 = max(0, x - radius)
+                val x2 = min(w - 1, x + radius)
+                val count = ((x2 - x1 + 1) * (y2 - y1 + 1)).toLong()
+                val sum = integral[(y2 + 1) * iw + (x2 + 1)] -
+                    integral[y1 * iw + (x2 + 1)] -
+                    integral[(y2 + 1) * iw + x1] +
+                    integral[y1 * iw + x1]
+                val localMean = sum.toFloat() / count
+                val v = lum[srcRow + x]
+                // Smooth crisp anti-aliased threshold around 88% of local mean
+                val outVal = when {
+                    v < localMean * 0.80f -> 18
+                    v > localMean * 0.94f -> 255
+                    else -> {
+                        val t = ((v - localMean * 0.80f) / (localMean * 0.14f)).coerceIn(0f, 1f)
+                        (18 + t * 237).toInt()
+                    }
+                }
+                pixels[srcRow + x] = Color.rgb(outVal, outVal, outVal)
+            }
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun lerp2(v00: Float, v10: Float, v01: Float, v11: Float, wx: Float, wy: Float): Float {
+        val top = v00 + (v10 - v00) * wx
+        val bot = v01 + (v11 - v01) * wx
+        return top + (bot - top) * wy
+    }
+
+    private fun grayscaleContrastMatrix(contrast: Float, brightness: Float): ColorMatrix {
+        val gray = ColorMatrix().apply { setSaturation(0f) }
+        val c = contrast
+        val t = (1f - c) * 128f + brightness
+        val bc = ColorMatrix(
+            floatArrayOf(
+                c, 0f, 0f, 0f, t,
+                0f, c, 0f, 0f, t,
+                0f, 0f, c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        gray.postConcat(bc)
+        return gray
+    }
+
+    private fun highContrastMatrix(contrast: Float, brightness: Float): ColorMatrix {
+        val t = (1f - contrast) * 128f + brightness
+        return ColorMatrix(
+            floatArrayOf(
+                contrast, 0f, 0f, 0f, t,
+                0f, contrast, 0f, 0f, t,
+                0f, 0f, contrast, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        ).also {
+            val sat = ColorMatrix().apply { setSaturation(1.22f) }
+            it.postConcat(sat)
+        }
+    }
+
+    private fun applyBrightnessContrast(src: Bitmap, brightness: Float, contrast: Float): Bitmap {
+        val c = (1f + contrast).coerceIn(0.4f, 2.0f)
+        val b = brightness * 255f
+        val t = (1f - c) * 128f + b
+        val cm = ColorMatrix(
+            floatArrayOf(
+                c, 0f, 0f, 0f, t,
+                0f, c, 0f, 0f, t,
+                0f, 0f, c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        return applyColorMatrix(src, cm)
+    }
+
+    private fun applyColorMatrix(src: Bitmap, matrix: ColorMatrix): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(matrix)
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
+}
