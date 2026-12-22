@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.4.0",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.4.0/F-Suite.apk",
-  "sizeBytes": 3172887,
-  "releaseNotes": "Natural zero-brightening scans by default (ML Kit SCANNER_MODE_BASE keeps 100% original subtle color, ruled lines & handwriting with zero washout), optional Enhanced mode in Settings, and a rebuilt instant-response pinch-and-pan PDF viewer with Page view / Scroll view toggle."
+  "versionCode": 8,
+  "versionName": "1.5.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.5.0/F-Suite.apk",
+  "sizeBytes": 3156503,
+  "releaseNotes": "Branded F-Suite scan review UI with subtle BrandVolt palette, direct inline corner adjustment handles right on the scanned page, simple Rotate & Delete-selected-page buttons, multi-page thumbnail strip with + Add Page, fixed Discard & Next buttons, and Save PDF pop-up with PDF name & destination."
 }

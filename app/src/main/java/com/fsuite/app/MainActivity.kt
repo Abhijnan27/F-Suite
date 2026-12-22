@@ -217,28 +217,32 @@ class MainActivity : ComponentActivity() {
             ) { result ->
                 if (result.resultCode == Activity.RESULT_OK) {
                     val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-                    val pdfUri = scanResult?.pdf?.uri
-                    val pageCount = scanResult?.pdf?.pageCount ?: 1
-                    if (pdfUri != null) {
+                    val capturedPages = scanResult?.pages.orEmpty()
+                    if (capturedPages.isNotEmpty()) {
                         scope.launch {
                             try {
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                var outFile = File(docRepo.scansDir, "Scan_$stamp.pdf")
-                                var n = 1
-                                while (outFile.exists()) {
-                                    outFile = File(docRepo.scansDir, "Scan_${stamp}_$n.pdf")
-                                    n++
-                                }
-                                withContext(Dispatchers.IO) {
-                                    context.contentResolver.openInputStream(pdfUri)?.use { input ->
-                                        outFile.outputStream().use { output -> input.copyTo(output) }
+                                val added = withContext(Dispatchers.IO) {
+                                    capturedPages.mapNotNull { mlPage ->
+                                        try {
+                                            val bytes = context.contentResolver.openInputStream(mlPage.imageUri)?.use { it.readBytes() }
+                                                ?: return@mapNotNull null
+                                            val rawFile = DocumentProcessor.saveRawCapture(bytes, 0, docRepo.tempScansDir)
+                                            ScannedPage(
+                                                rawFile = rawFile,
+                                                quad = DocQuad.defaultInset(0f),
+                                                filter = settings.defaultFilter
+                                            )
+                                        } catch (_: Exception) {
+                                            null
+                                        }
                                     }
                                 }
-                                val savedDoc = docRepo.registerSavedScan(outFile, pageCount)
-                                Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
-                                openDoc(savedDoc)
+                                if (added.isNotEmpty()) {
+                                    scanPages.addAll(added)
+                                    activeScreen = ActiveScreen.ScanReview
+                                }
                             } catch (e: Exception) {
-                                Toast.makeText(context, "Could not save scan: ${e.message}", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Could not load scan: ${e.message}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -270,7 +274,7 @@ class MainActivity : ComponentActivity() {
                     val options = GmsDocumentScannerOptions.Builder()
                         .setGalleryImportAllowed(true)
                         .setPageLimit(50)
-                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
                         .setScannerMode(mode)
                         .build()
                     val scanner = GmsDocumentScanning.getClient(options)
@@ -463,6 +467,10 @@ class MainActivity : ComponentActivity() {
                                     val idx = scanPages.indexOfFirst { it.id == id }
                                     if (idx >= 0) scanPages.removeAt(idx)
                                     if (scanPages.isEmpty()) activeScreen = ActiveScreen.Tabs
+                                },
+                                onDiscardAll = {
+                                    scanPages.clear()
+                                    activeScreen = ActiveScreen.Tabs
                                 },
                                 onKeepScanning = { startScanner() },
                                 onSavePdf = { baseName, pageSize ->
