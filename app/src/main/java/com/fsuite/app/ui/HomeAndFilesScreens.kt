@@ -206,7 +206,7 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -830,33 +830,38 @@ private fun ToolGridCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Lock label to dp-scaled sp so phone font-scale settings never truncate tool names into "..."
+    val crispLabelSize = with(density) { 12.dp.toSp() }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
             .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+            Icon(icon, label, tint = accent, modifier = Modifier.size(16.dp))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = label,
             color = colors.onSurface,
-            fontSize = 13.sp,
+            fontSize = crispLabelSize,
+            lineHeight = with(density) { 15.dp.toSp() },
             fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            modifier = Modifier.weight(1f)
         )
     }
 }
