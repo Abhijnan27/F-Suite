@@ -200,73 +200,22 @@ fun HomeScreen(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
         ) {
-            // Ultra-compact sleek Scan banner (~78dp tall — leaves tons of space for files!)
+            // Compact PDF tools row (zero clipping, clear action labels — black banner removed!)
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (ext.isDark) Color(0xFF161B15) else Color(0xFF11151B))
-                        .border(
-                            width = 1.dp,
-                            color = if (ext.isDark) BrandVolt.copy(alpha = 0.25f) else Color.Transparent,
-                            shape = RoundedCornerShape(18.dp)
-                        )
-                        .clickable { onStartScan() }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Scan document",
-                            color = Color.White,
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.25).sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Auto-crop  •  Natural PDF",
-                            color = Color(0xFFA1ACBD),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(BrandVolt),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DocumentScanner,
-                            contentDescription = "Scan document",
-                            tint = BrandVoltDarkText,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
-
-            // PDF Power Tools row
-            item {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    QuickTypeCard("Photos", WordAccent, Icons.Outlined.PhotoLibrary, Modifier.weight(1f)) { onPhotosToPdf() }
-                    QuickTypeCard("Merge", SlidesAccent, Icons.Outlined.MergeType, Modifier.weight(1f)) { onMergePdfs() }
+                    QuickTypeCard("Create PDF", WordAccent, Icons.Outlined.PhotoLibrary, Modifier.weight(1f)) { onPhotosToPdf() }
+                    QuickTypeCard("Merge PDF", SlidesAccent, Icons.Outlined.MergeType, Modifier.weight(1f)) { onMergePdfs() }
                     QuickTypeCard("Compress", ExcelAccent, Icons.Outlined.Compress, Modifier.weight(1f)) { onCompressPdf(null) }
-                    QuickTypeCard("Open", PdfAccent, Icons.Outlined.FolderOpen, Modifier.weight(1f)) { onOpenAnyFile() }
+                    QuickTypeCard("Edit PDF", PdfAccent, Icons.Outlined.Edit, Modifier.weight(1f)) {
+                        val firstPdf = documents.firstOrNull { it.category == DocCategory.PDF }
+                        if (firstPdf != null) onEditPdf(firstPdf) else onOpenAnyFile()
+                    }
                 }
             }
 
@@ -723,7 +672,7 @@ fun SettingsScreen(
                 SettingsCard {
                     SettingsToggleRow(
                         title = "Dark mode",
-                        subtitle = "Switch between light and dark themes",
+                        subtitle = "",
                         checked = settings.themeMode == AppThemeMode.DARK
                     ) { isDark ->
                         onUpdateSettings { it.copy(themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT) }
@@ -735,115 +684,10 @@ fun SettingsScreen(
                 SectionTitle("Scanner")
                 SettingsCard {
                     SettingsToggleRow(
-                        title = "Auto-scan",
-                        subtitle = "Detect page edges and snap when steady",
-                        checked = settings.autoScanEnabled
-                    ) { v -> onUpdateSettings { it.copy(autoScanEnabled = v) } }
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsToggleRow(
-                        title = "HDR boost",
-                        subtitle = "Cleaner text in bright or uneven light",
-                        checked = settings.hdrBoostEnabled
-                    ) { v -> onUpdateSettings { it.copy(hdrBoostEnabled = v) } }
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsToggleRow(
-                        title = "Stabilization",
-                        subtitle = "Sharper scans when shooting handheld",
-                        checked = settings.oisEnabled
-                    ) { v -> onUpdateSettings { it.copy(oisEnabled = v) } }
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsToggleRow(
                         title = "Grid guide",
-                        subtitle = "Show a subtle alignment grid on camera",
+                        subtitle = "",
                         checked = settings.showGridOverlay
                     ) { v -> onUpdateSettings { it.copy(showGridOverlay = v) } }
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsToggleRow(
-                        title = "Vibration",
-                        subtitle = "Light haptic tap when a page is saved",
-                        checked = settings.hapticFeedback
-                    ) { v -> onUpdateSettings { it.copy(hapticFeedback = v) } }
-                }
-            }
-
-            item {
-                SectionTitle("Defaults")
-                SettingsCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Scan look", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (settings.scanLook == ScanLook.NATURAL)
-                                "Natural keeps 100% original color with zero auto-brightening."
-                            else "Enhanced removes shadows and brightens paper.",
-                            color = ext.subtleValueText,
-                            fontSize = 11.5.sp
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ScanLook.entries.forEach { look ->
-                                SegmentedChip(
-                                    label = look.label,
-                                    selected = settings.scanLook == look,
-                                    isDark = ext.isDark,
-                                    modifier = Modifier.weight(1f)
-                                ) { onUpdateSettings { it.copy(scanLook = look) } }
-                            }
-                        }
-
-                        Spacer(Modifier.height(2.dp))
-                        Text("Scan filter", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ScanFilter.entries.forEach { f ->
-                                val selected = settings.defaultFilter == f
-                                SegmentedChip(
-                                    label = f.shortLabel,
-                                    selected = selected,
-                                    isDark = ext.isDark,
-                                    modifier = Modifier.weight(1f)
-                                ) { onUpdateSettings { it.copy(defaultFilter = f) } }
-                            }
-                        }
-
-                        Spacer(Modifier.height(2.dp))
-                        Text("PDF page size", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PdfPageSize.entries.forEach { sz ->
-                                SegmentedChip(
-                                    label = if (sz == PdfPageSize.FIT_IMAGE) "Fit" else sz.label,
-                                    selected = settings.defaultPageSize == sz,
-                                    isDark = ext.isDark,
-                                    modifier = Modifier.weight(1f)
-                                ) { onUpdateSettings { it.copy(defaultPageSize = sz) } }
-                            }
-                        }
-
-                        Spacer(Modifier.height(2.dp))
-                        Text("Camera quality", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CameraQuality.entries.forEach { q ->
-                                SegmentedChip(
-                                    label = q.label.substringBefore(" "),
-                                    selected = settings.cameraQuality == q,
-                                    isDark = ext.isDark,
-                                    modifier = Modifier.weight(1f)
-                                ) { onUpdateSettings { it.copy(cameraQuality = q) } }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -859,8 +703,8 @@ fun SettingsScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
                                 .background(if (ext.isDark) BrandVolt.copy(alpha = 0.14f) else Color(0xFF0F172A)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -868,25 +712,39 @@ fun SettingsScreen(
                                 imageVector = Icons.Outlined.SystemUpdate,
                                 contentDescription = null,
                                 tint = BrandVolt,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isCheckingUpdate) "Checking for updates..." else "Check for updates",
+                                text = if (isCheckingUpdate) "Checking..." else "Check for updates",
                                 color = colors.onSurface,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Medium
                             )
-                            Text(
-                                text = updateStatusMessage ?: "Version ${BuildConfig.VERSION_NAME} • Up to date",
-                                color = ext.subtleValueText,
-                                fontSize = 12.sp
-                            )
+                            if (updateStatusMessage != null) {
+                                Text(
+                                    text = updateStatusMessage,
+                                    color = ext.subtleValueText,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
                 }
+            }
+
+            item {
+                Spacer(Modifier.height(36.dp))
+                Text(
+                    text = "Built by Abhijnan Baidya",
+                    color = ext.subtleValueText.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -943,30 +801,31 @@ private fun QuickTypeCard(
     val ext = LocalExtendedColors.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 13.dp),
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+            Icon(icon, label, tint = accent, modifier = Modifier.size(17.dp))
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             text = label,
             color = colors.onSurface,
-            fontSize = 12.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Clip
         )
     }
 }
@@ -1296,8 +1155,10 @@ private fun SettingsToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = ext.subtleValueText, fontSize = 12.sp, lineHeight = 16.sp)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = ext.subtleValueText, fontSize = 12.sp, lineHeight = 16.sp)
+            }
         }
         Spacer(Modifier.width(12.dp))
         Switch(

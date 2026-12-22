@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "2.0.0",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v2.0.0/F-Suite.apk",
-  "sizeBytes": 3205655,
-  "releaseNotes": "Major F-Suite v2.0.0 release: visual Page 1 PDF thumbnail cards (Adobe Scan style, zero ads), Photos to PDF compiler, Merge PDFs, PDF Compressor (Light / Balanced / Strong with size savings), and full in-app PDF Editor (Pen, Highlighter, Text Notes, Signature Pad, Undo & Save)."
+  "versionCode": 10,
+  "versionName": "2.1.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v2.1.0/F-Suite.apk",
+  "sizeBytes": 3189271,
+  "releaseNotes": "Removed the top black banner, added compact non-clipping PDF tools row (Create PDF, Merge PDF, Compress, Edit PDF), simplified Settings with smart defaults (Natural scan, A4, High quality, Auto-scan, HDR, OIS, Vibration) and Built by Abhijnan Baidya credit, plus a sleek launch splash screen with F-Suite logo and By Abhijnan."
 }
