@@ -1,5 +1,6 @@
 package com.fsuite.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,18 +24,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.fsuite.app.scanner.PdfThumbResult
+import com.fsuite.app.scanner.PdfThumbnailCache
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +97,10 @@ import java.util.Locale
 fun HomeScreen(
     documents: List<DocItem>,
     onStartScan: () -> Unit,
+    onPhotosToPdf: () -> Unit,
+    onMergePdfs: () -> Unit,
+    onCompressPdf: (DocItem?) -> Unit,
+    onEditPdf: (DocItem) -> Unit,
     onOpenAnyFile: () -> Unit,
     onOpenDoc: (DocItem) -> Unit,
     onShareDoc: (DocItem) -> Unit,
@@ -218,7 +229,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "AI edge detection  •  Crisp PDF",
+                            text = "Auto-crop  •  Natural PDF",
                             color = Color(0xFFA1ACBD),
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -243,7 +254,7 @@ fun HomeScreen(
                 }
             }
 
-            // Compact quick-open file type row
+            // PDF Power Tools row
             item {
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -252,10 +263,10 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    QuickTypeCard("PDF", PdfAccent, Icons.Outlined.PictureAsPdf, Modifier.weight(1f)) { onOpenAnyFile() }
-                    QuickTypeCard("Excel", ExcelAccent, Icons.Outlined.TableChart, Modifier.weight(1f)) { onOpenAnyFile() }
-                    QuickTypeCard("Word", WordAccent, Icons.Outlined.Description, Modifier.weight(1f)) { onOpenAnyFile() }
-                    QuickTypeCard("Slides", SlidesAccent, Icons.Outlined.Slideshow, Modifier.weight(1f)) { onOpenAnyFile() }
+                    QuickTypeCard("Photos", WordAccent, Icons.Outlined.PhotoLibrary, Modifier.weight(1f)) { onPhotosToPdf() }
+                    QuickTypeCard("Merge", SlidesAccent, Icons.Outlined.MergeType, Modifier.weight(1f)) { onMergePdfs() }
+                    QuickTypeCard("Compress", ExcelAccent, Icons.Outlined.Compress, Modifier.weight(1f)) { onCompressPdf(null) }
+                    QuickTypeCard("Open", PdfAccent, Icons.Outlined.FolderOpen, Modifier.weight(1f)) { onOpenAnyFile() }
                 }
             }
 
@@ -440,13 +451,25 @@ fun HomeScreen(
                 }
             } else {
                 items(activeList.take(25), key = { it.id }) { doc ->
-                    DocumentListRow(
-                        doc = doc,
-                        onClick = { onOpenDoc(doc) },
-                        onShare = { onShareDoc(doc) },
-                        onRename = { newName -> onRenameDoc(doc, newName) },
-                        onDelete = { onDeleteDoc(doc) }
-                    )
+                    if (doc.category == DocCategory.PDF) {
+                        PdfVisualCard(
+                            doc = doc,
+                            onClick = { onOpenDoc(doc) },
+                            onShare = { onShareDoc(doc) },
+                            onEdit = { onEditPdf(doc) },
+                            onCompress = { onCompressPdf(doc) },
+                            onRename = { newName -> onRenameDoc(doc, newName) },
+                            onDelete = { onDeleteDoc(doc) }
+                        )
+                    } else {
+                        DocumentListRow(
+                            doc = doc,
+                            onClick = { onOpenDoc(doc) },
+                            onShare = { onShareDoc(doc) },
+                            onRename = { newName -> onRenameDoc(doc, newName) },
+                            onDelete = { onDeleteDoc(doc) }
+                        )
+                    }
                 }
             }
         }
@@ -944,6 +967,165 @@ private fun QuickTypeCard(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false
+        )
+    }
+}
+
+/**
+ * Adobe Scan-style visual PDF card with live Page 1 thumbnail preview (~3 cards per screen).
+ */
+@Composable
+private fun PdfVisualCard(
+    doc: DocItem,
+    onClick: () -> Unit,
+    onShare: () -> Unit,
+    onEdit: () -> Unit,
+    onCompress: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    var thumbResult by remember(doc.uriString) { mutableStateOf<PdfThumbResult?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf(doc.name.substringBeforeLast('.')) }
+
+    LaunchedEffect(doc.uriString) {
+        thumbResult = PdfThumbnailCache.getFirstPage(context, doc.uriString, targetWidth = 300)
+    }
+
+    val dateStr = remember(doc.lastModifiedMs) {
+        SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(doc.lastModifiedMs))
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Live Page 1 thumbnail
+        Box(
+            modifier = Modifier
+                .size(width = 80.dp, height = 104.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .border(1.dp, ext.cardBorder, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            val res = thumbResult
+            if (res != null && !res.bitmap.isRecycled) {
+                Image(
+                    bitmap = res.bitmap.asImageBitmap(),
+                    contentDescription = doc.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text("PDF", color = PdfAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(Modifier.width(14.dp))
+
+        Column(
+            modifier = Modifier.weight(1f).height(104.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = doc.name.substringBeforeLast('.'),
+                    color = colors.onSurface,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = buildString {
+                        append(dateStr)
+                        append("  •  ")
+                        append(doc.formattedSize)
+                        thumbResult?.let {
+                            if (it.pageCount > 0) append("  •  ${it.pageCount}p")
+                        }
+                    },
+                    color = ext.subtleValueText,
+                    fontSize = 11.5.sp,
+                    maxLines = 1
+                )
+            }
+
+            // Clean quick action row: Share, Edit PDF, More
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Share, "Share", tint = ext.rowIconTint, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Edit, "Edit PDF", tint = ext.accentInteractive, modifier = Modifier.size(18.dp))
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.MoreVert, "More", tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Compress PDF") },
+                            leadingIcon = { Icon(Icons.Outlined.Compress, null) },
+                            onClick = { menuOpen = false; onCompress() }
+                        )
+                        if (doc.isInternalScan) {
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                                onClick = { menuOpen = false; renameDraft = doc.name.substringBeforeLast('.'); renameOpen = true }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(if (doc.isInternalScan) "Delete" else "Remove") },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                            onClick = { menuOpen = false; onDelete() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (renameOpen) {
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            containerColor = colors.surface,
+            title = { Text("Rename PDF", color = colors.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A))
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { renameOpen = false; onRename(renameDraft) },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("Cancel", color = ext.subtleValueText) }
+            }
         )
     }
 }

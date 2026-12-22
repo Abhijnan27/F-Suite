@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "1.5.0",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.5.0/F-Suite.apk",
-  "sizeBytes": 3156503,
-  "releaseNotes": "Branded F-Suite scan review UI with subtle BrandVolt palette, direct inline corner adjustment handles right on the scanned page, simple Rotate & Delete-selected-page buttons, multi-page thumbnail strip with + Add Page, fixed Discard & Next buttons, and Save PDF pop-up with PDF name & destination."
+  "versionCode": 9,
+  "versionName": "2.0.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v2.0.0/F-Suite.apk",
+  "sizeBytes": 3205655,
+  "releaseNotes": "Major F-Suite v2.0.0 release: visual Page 1 PDF thumbnail cards (Adobe Scan style, zero ads), Photos to PDF compiler, Merge PDFs, PDF Compressor (Light / Balanced / Strong with size savings), and full in-app PDF Editor (Pen, Highlighter, Text Notes, Signature Pad, Undo & Save)."
 }

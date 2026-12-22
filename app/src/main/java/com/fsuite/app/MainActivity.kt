@@ -42,10 +42,24 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
+import com.fsuite.app.model.DocCategory
+import com.fsuite.app.model.formatBytes
+import com.fsuite.app.scanner.CompressLevel
+import com.fsuite.app.scanner.PdfTools
+import com.fsuite.app.ui.PdfEditorScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +126,7 @@ private sealed interface ActiveScreen {
     data object Tabs : ActiveScreen
     data object Scanner : ActiveScreen
     data object ScanReview : ActiveScreen
+    data class PdfEditor(val doc: DocItem, val file: File) : ActiveScreen
     data class Viewer(val doc: DocItem) : ActiveScreen
 }
 
@@ -147,6 +162,15 @@ class MainActivity : ComponentActivity() {
             var viewerFile by remember { mutableStateOf<File?>(null) }
             var viewerLoading by remember { mutableStateOf(false) }
             var viewerError by remember { mutableStateOf<String?>(null) }
+
+            // PDF Power Tools state
+            var showMergeDialog by remember { mutableStateOf(false) }
+            var compressTargetDoc by remember { mutableStateOf<DocItem?>(null) }
+            var showCompressDialog by remember { mutableStateOf(false) }
+            var isToolBusy by remember { mutableStateOf(false) }
+            var toolProgress by remember { mutableFloatStateOf(0f) }
+            var isSavingEdit by remember { mutableStateOf(false) }
+            var editProgress by remember { mutableFloatStateOf(0f) }
 
             // OTA Update state
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -200,6 +224,43 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) openUri(uri)
+            }
+
+            // Photos -> PDF multi-select launcher
+            val photosToPdfLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.GetMultipleContents()
+            ) { uris: List<Uri> ->
+                if (uris.isEmpty()) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val pages = withContext(Dispatchers.IO) {
+                        uris.mapNotNull { u ->
+                            try {
+                                val bytes = context.contentResolver.openInputStream(u)?.use { it.readBytes() }
+                                    ?: return@mapNotNull null
+                                val raw = DocumentProcessor.saveRawCapture(bytes, 0, docRepo.tempScansDir)
+                                ScannedPage(rawFile = raw, quad = DocQuad.defaultInset(0f), filter = settings.defaultFilter)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    if (pages.isNotEmpty()) {
+                        scanPages.clear()
+                        scanPages.addAll(pages)
+                        activeScreen = ActiveScreen.ScanReview
+                    }
+                }
+            }
+
+            fun openPdfEditor(doc: DocItem) {
+                scope.launch {
+                    val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (f != null && f.exists()) {
+                        activeScreen = ActiveScreen.PdfEditor(doc, f)
+                    } else {
+                        Toast.makeText(context, "Could not open PDF for editing.", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
 
             val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -356,6 +417,7 @@ class MainActivity : ComponentActivity() {
                 activeScreen = when (activeScreen) {
                     ActiveScreen.ScanReview -> ActiveScreen.Tabs
                     ActiveScreen.Scanner -> if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
+                    is ActiveScreen.PdfEditor -> ActiveScreen.Tabs
                     is ActiveScreen.Viewer -> ActiveScreen.Tabs
                     ActiveScreen.Tabs -> ActiveScreen.Tabs
                 }
@@ -379,6 +441,25 @@ class MainActivity : ComponentActivity() {
                                         MainTab.HOME -> HomeScreen(
                                             documents = documents,
                                             onStartScan = { startScanner() },
+                                            onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
+                                            onMergePdfs = {
+                                                val pdfCount = documents.count { it.category == DocCategory.PDF }
+                                                if (pdfCount < 2) {
+                                                    Toast.makeText(context, "Add at least 2 PDFs to merge.", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    showMergeDialog = true
+                                                }
+                                            },
+                                            onCompressPdf = { target ->
+                                                val pdfs = documents.filter { it.category == DocCategory.PDF }
+                                                if (pdfs.isEmpty()) {
+                                                    Toast.makeText(context, "No PDFs available to compress yet.", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    compressTargetDoc = target ?: pdfs.first()
+                                                    showCompressDialog = true
+                                                }
+                                            },
+                                            onEditPdf = { openPdfEditor(it) },
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                             onOpenDoc = { openDoc(it) },
                                             onShareDoc = { shareDoc(it) },
@@ -512,6 +593,43 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        is ActiveScreen.PdfEditor -> {
+                            PdfEditorScreen(
+                                file = screen.file,
+                                docName = screen.doc.name,
+                                isSaving = isSavingEdit,
+                                saveProgress = editProgress,
+                                onSave = { anns, outName ->
+                                    if (isSavingEdit) return@PdfEditorScreen
+                                    isSavingEdit = true
+                                    editProgress = 0.05f
+                                    scope.launch {
+                                        try {
+                                            val clean = outName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "F-Suite_Edited" }
+                                            var outFile = File(docRepo.scansDir, "$clean.pdf")
+                                            var n = 1
+                                            while (outFile.exists()) {
+                                                outFile = File(docRepo.scansDir, "$clean ($n).pdf")
+                                                n++
+                                            }
+                                            PdfTools.saveAnnotatedPdf(screen.file, outFile, anns) { cur, total ->
+                                                editProgress = cur.toFloat() / total.coerceAtLeast(1)
+                                            }
+                                            val savedDoc = docRepo.registerSavedScan(outFile)
+                                            Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            openDoc(savedDoc)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Failed to save edited PDF: ${e.message}", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            isSavingEdit = false
+                                            editProgress = 0f
+                                        }
+                                    }
+                                },
+                                onBack = { activeScreen = ActiveScreen.Tabs }
+                            )
+                        }
+
                         is ActiveScreen.Viewer -> {
                             UniversalFileViewerScreen(
                                 doc = screen.doc,
@@ -538,6 +656,192 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
+                    }
+
+                    // Merge PDFs Dialog
+                    if (showMergeDialog) {
+                        val allPdfs = remember(documents) { documents.filter { it.category == DocCategory.PDF } }
+                        val selectedIds = remember { mutableStateListOf<String>() }
+                        var mergeName by remember {
+                            mutableStateOf("Merged_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
+                        }
+                        AlertDialog(
+                            onDismissRequest = { if (!isToolBusy) showMergeDialog = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            title = { Text("Merge PDFs", fontWeight = FontWeight.SemiBold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = mergeName,
+                                        onValueChange = { mergeName = it },
+                                        label = { Text("Output PDF name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = "Select 2 or more PDFs (${selectedIds.size} selected)",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    allPdfs.take(12).forEach { pdf ->
+                                        val checked = pdf.id in selectedIds
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    if (checked) selectedIds.remove(pdf.id) else selectedIds.add(pdf.id)
+                                                }
+                                                .padding(vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = {
+                                                    if (it) selectedIds.add(pdf.id) else selectedIds.remove(pdf.id)
+                                                }
+                                            )
+                                            Text(
+                                                text = pdf.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    if (isToolBusy) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = BrandVolt)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    enabled = selectedIds.size >= 2 && !isToolBusy,
+                                    onClick = {
+                                        isToolBusy = true
+                                        scope.launch {
+                                            try {
+                                                val chosen = allPdfs.filter { it.id in selectedIds }
+                                                val files = chosen.mapNotNull {
+                                                    docRepo.materializeToCache(Uri.parse(it.uriString), it.name)
+                                                }
+                                                val clean = mergeName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "Merged_PDF" }
+                                                var outFile = File(docRepo.scansDir, "$clean.pdf")
+                                                var n = 1
+                                                while (outFile.exists()) {
+                                                    outFile = File(docRepo.scansDir, "$clean ($n).pdf")
+                                                    n++
+                                                }
+                                                PdfBuilder.mergePdfs(files, outFile)
+                                                val saved = docRepo.registerSavedScan(outFile)
+                                                showMergeDialog = false
+                                                Toast.makeText(context, "Merged into ${outFile.name}", Toast.LENGTH_SHORT).show()
+                                                openDoc(saved)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Merge failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                            } finally {
+                                                isToolBusy = false
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                                ) { Text("Merge", fontWeight = FontWeight.Bold) }
+                            },
+                            dismissButton = {
+                                TextButton(enabled = !isToolBusy, onClick = { showMergeDialog = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
+
+                    // Compress PDF Dialog
+                    val targetCompress = compressTargetDoc
+                    if (showCompressDialog && targetCompress != null) {
+                        var selectedLevel by remember { mutableStateOf(CompressLevel.BALANCED) }
+                        AlertDialog(
+                            onDismissRequest = { if (!isToolBusy) showCompressDialog = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            title = { Text("Compress PDF", fontWeight = FontWeight.SemiBold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "${targetCompress.name} (${targetCompress.formattedSize})",
+                                        fontSize = 12.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    CompressLevel.entries.forEach { lvl ->
+                                        val chosen = lvl == selectedLevel
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (chosen) BrandVolt.copy(alpha = 0.18f)
+                                                    else MaterialTheme.colorScheme.surfaceVariant
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (chosen) BrandVolt else Color.Transparent,
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .clickable { selectedLevel = lvl }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(lvl.label, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                            Text(lvl.hint, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    if (isToolBusy) {
+                                        LinearProgressIndicator(progress = { toolProgress }, modifier = Modifier.fillMaxWidth(), color = BrandVolt)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    enabled = !isToolBusy,
+                                    onClick = {
+                                        isToolBusy = true
+                                        toolProgress = 0.05f
+                                        scope.launch {
+                                            try {
+                                                val srcFile = docRepo.materializeToCache(Uri.parse(targetCompress.uriString), targetCompress.name)
+                                                    ?: throw IllegalStateException("File unavailable")
+                                                val base = targetCompress.name.substringBeforeLast('.')
+                                                var outFile = File(docRepo.scansDir, "${base}_compressed.pdf")
+                                                var n = 1
+                                                while (outFile.exists()) {
+                                                    outFile = File(docRepo.scansDir, "${base}_compressed_$n.pdf")
+                                                    n++
+                                                }
+                                                val (before, after) = PdfTools.compressPdf(srcFile, outFile, selectedLevel) { c, t ->
+                                                    toolProgress = c.toFloat() / t.coerceAtLeast(1)
+                                                }
+                                                val saved = docRepo.registerSavedScan(outFile)
+                                                showCompressDialog = false
+                                                Toast.makeText(
+                                                    context,
+                                                    "${formatBytes(before)} → ${formatBytes(after)}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                openDoc(saved)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Compress failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                            } finally {
+                                                isToolBusy = false
+                                                toolProgress = 0f
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                                ) { Text("Compress", fontWeight = FontWeight.Bold) }
+                            },
+                            dismissButton = {
+                                TextButton(enabled = !isToolBusy, onClick = { showCompressDialog = false }) { Text("Cancel") }
+                            }
+                        )
                     }
 
                     // Dynamic OTA Update Dialog
