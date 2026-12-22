@@ -573,6 +573,8 @@ private fun ScanBarTool(
 
 /**
  * Adobe Scan-style crop frame: 4 draggable corner circles + 4 draggable edge midpoint bars.
+ * Uses local drag state + stable pointerInput key so dragging is 120fps butter-smooth
+ * with ZERO coroutine restarts or parent recompositions mid-drag!
  */
 @Composable
 private fun AdobeStyleCropper(
@@ -582,8 +584,17 @@ private fun AdobeStyleCropper(
     onQuadChanged: (DocQuad) -> Unit
 ) {
     val density = LocalDensity.current
-    // 0..3 = TL, TR, BR, BL corners; 4..7 = Top, Right, Bottom, Left midpoint edge bars
+    // Local live state updated at 120fps during drag; committed to parent on release!
+    var localQuad by remember(bitmap) { mutableStateOf(quad) }
     var activeHandle by remember { mutableIntStateOf(-1) }
+    val latestCallback = androidx.compose.runtime.rememberUpdatedState(onQuadChanged)
+
+    // Sync external changes (e.g. page switch or rotate) only when NOT actively dragging
+    LaunchedEffect(quad) {
+        if (activeHandle == -1) {
+            localQuad = quad
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val boxW = with(density) { maxWidth.toPx() }
@@ -604,10 +615,12 @@ private fun AdobeStyleCropper(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(quad, drawW, drawH, left, top) {
+                    // CRITICAL: Do NOT key on quad/localQuad — keeps gesture alive smoothly for entire drag!
+                    .pointerInput(drawW, drawH, left, top) {
                         detectDragGestures(
                             onDragStart = { start ->
-                                val c = quad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
+                                val q = localQuad
+                                val c = q.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
                                 val mids = listOf(
                                     Offset((c[0].x + c[1].x) / 2f, (c[0].y + c[1].y) / 2f),
                                     Offset((c[1].x + c[2].x) / 2f, (c[1].y + c[2].y) / 2f),
@@ -615,51 +628,61 @@ private fun AdobeStyleCropper(
                                     Offset((c[3].x + c[0].x) / 2f, (c[3].y + c[0].y) / 2f)
                                 )
                                 var bestIdx = -1
-                                var bestDist = 110f
+                                var bestDist = 140f
                                 (c + mids).forEachIndexed { idx, pt ->
                                     val d = hypot(start.x - pt.x, start.y - pt.y)
                                     if (d < bestDist) { bestDist = d; bestIdx = idx }
                                 }
                                 activeHandle = bestIdx
                             },
-                            onDragEnd = { activeHandle = -1 },
-                            onDragCancel = { activeHandle = -1 },
+                            onDragEnd = {
+                                if (activeHandle >= 0) {
+                                    activeHandle = -1
+                                    latestCallback.value(localQuad)
+                                }
+                            },
+                            onDragCancel = {
+                                if (activeHandle >= 0) {
+                                    activeHandle = -1
+                                    latestCallback.value(localQuad)
+                                }
+                            },
                             onDrag = { change, drag ->
                                 val h = activeHandle
                                 if (h < 0) return@detectDragGestures
                                 change.consume()
+                                val q = localQuad
                                 val nx = ((change.position.x - left) / drawW).coerceIn(0f, 1f)
                                 val ny = ((change.position.y - top) / drawH).coerceIn(0f, 1f)
                                 val dx = drag.x / drawW
                                 val dy = drag.y / drawH
-                                val updated = when (h) {
-                                    0 -> quad.copy(topLeft = PointF(nx, ny))
-                                    1 -> quad.copy(topRight = PointF(nx, ny))
-                                    2 -> quad.copy(bottomRight = PointF(nx, ny))
-                                    3 -> quad.copy(bottomLeft = PointF(nx, ny))
-                                    4 -> quad.copy(
-                                        topLeft = PointF(quad.topLeft.x, (quad.topLeft.y + dy).coerceIn(0f, 0.95f)),
-                                        topRight = PointF(quad.topRight.x, (quad.topRight.y + dy).coerceIn(0f, 0.95f))
+                                localQuad = when (h) {
+                                    0 -> q.copy(topLeft = PointF(nx, ny))
+                                    1 -> q.copy(topRight = PointF(nx, ny))
+                                    2 -> q.copy(bottomRight = PointF(nx, ny))
+                                    3 -> q.copy(bottomLeft = PointF(nx, ny))
+                                    4 -> q.copy(
+                                        topLeft = PointF(q.topLeft.x, (q.topLeft.y + dy).coerceIn(0f, 0.96f)),
+                                        topRight = PointF(q.topRight.x, (q.topRight.y + dy).coerceIn(0f, 0.96f))
                                     )
-                                    5 -> quad.copy(
-                                        topRight = PointF((quad.topRight.x + dx).coerceIn(0.05f, 1f), quad.topRight.y),
-                                        bottomRight = PointF((quad.bottomRight.x + dx).coerceIn(0.05f, 1f), quad.bottomRight.y)
+                                    5 -> q.copy(
+                                        topRight = PointF((q.topRight.x + dx).coerceIn(0.04f, 1f), q.topRight.y),
+                                        bottomRight = PointF((q.bottomRight.x + dx).coerceIn(0.04f, 1f), q.bottomRight.y)
                                     )
-                                    6 -> quad.copy(
-                                        bottomLeft = PointF(quad.bottomLeft.x, (quad.bottomLeft.y + dy).coerceIn(0.05f, 1f)),
-                                        bottomRight = PointF(quad.bottomRight.x, (quad.bottomRight.y + dy).coerceIn(0.05f, 1f))
+                                    6 -> q.copy(
+                                        bottomLeft = PointF(q.bottomLeft.x, (q.bottomLeft.y + dy).coerceIn(0.04f, 1f)),
+                                        bottomRight = PointF(q.bottomRight.x, (q.bottomRight.y + dy).coerceIn(0.04f, 1f))
                                     )
-                                    else -> quad.copy(
-                                        topLeft = PointF((quad.topLeft.x + dx).coerceIn(0f, 0.95f), quad.topLeft.y),
-                                        bottomLeft = PointF((quad.bottomLeft.x + dx).coerceIn(0f, 0.95f), quad.bottomLeft.y)
+                                    else -> q.copy(
+                                        topLeft = PointF((q.topLeft.x + dx).coerceIn(0f, 0.96f), q.topLeft.y),
+                                        bottomLeft = PointF((q.bottomLeft.x + dx).coerceIn(0f, 0.96f), q.bottomLeft.y)
                                     )
                                 }
-                                onQuadChanged(updated)
                             }
                         )
                     }
             ) {
-                val c = quad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
+                val c = localQuad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
                 val poly = Path().apply {
                     moveTo(c[0].x, c[0].y)
                     lineTo(c[1].x, c[1].y)
@@ -671,7 +694,7 @@ private fun AdobeStyleCropper(
                 drawPath(
                     path = poly,
                     color = accentColor,
-                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 // Edge midpoint pill bars (Top, Bottom horizontal; Left, Right vertical)
                 val topMid = Offset((c[0].x + c[1].x) / 2f, (c[0].y + c[1].y) / 2f)
@@ -681,39 +704,43 @@ private fun AdobeStyleCropper(
 
                 val barLong = 28.dp.toPx()
                 val barThick = 8.dp.toPx()
-                listOf(topMid, botMid).forEach { m ->
+                listOf(topMid, botMid).forEachIndexed { idx, m ->
+                    val active = activeHandle == (if (idx == 0) 4 else 6)
+                    val l = if (active) barLong * 1.18f else barLong
                     drawRoundRect(
                         color = accentColor,
-                        topLeft = Offset(m.x - barLong / 2f, m.y - barThick / 2f),
-                        size = Size(barLong, barThick),
+                        topLeft = Offset(m.x - l / 2f, m.y - barThick / 2f),
+                        size = Size(l, barThick),
                         cornerRadius = CornerRadius(4.dp.toPx())
                     )
                     drawRoundRect(
                         color = Color(0xFF0E1116),
-                        topLeft = Offset(m.x - barLong / 2f + 2.dp.toPx(), m.y - barThick / 2f + 2.dp.toPx()),
-                        size = Size(barLong - 4.dp.toPx(), barThick - 4.dp.toPx()),
+                        topLeft = Offset(m.x - l / 2f + 2.dp.toPx(), m.y - barThick / 2f + 2.dp.toPx()),
+                        size = Size(l - 4.dp.toPx(), barThick - 4.dp.toPx()),
                         cornerRadius = CornerRadius(2.dp.toPx())
                     )
                 }
-                listOf(leftMid, rightMid).forEach { m ->
+                listOf(leftMid, rightMid).forEachIndexed { idx, m ->
+                    val active = activeHandle == (if (idx == 0) 7 else 5)
+                    val l = if (active) barLong * 1.18f else barLong
                     drawRoundRect(
                         color = accentColor,
-                        topLeft = Offset(m.x - barThick / 2f, m.y - barLong / 2f),
-                        size = Size(barThick, barLong),
+                        topLeft = Offset(m.x - barThick / 2f, m.y - l / 2f),
+                        size = Size(barThick, l),
                         cornerRadius = CornerRadius(4.dp.toPx())
                     )
                     drawRoundRect(
                         color = Color(0xFF0E1116),
-                        topLeft = Offset(m.x - barThick / 2f + 2.dp.toPx(), m.y - barLong / 2f + 2.dp.toPx()),
-                        size = Size(barThick - 4.dp.toPx(), barLong - 4.dp.toPx()),
+                        topLeft = Offset(m.x - barThick / 2f + 2.dp.toPx(), m.y - l / 2f + 2.dp.toPx()),
+                        size = Size(barThick - 4.dp.toPx(), l - 4.dp.toPx()),
                         cornerRadius = CornerRadius(2.dp.toPx())
                     )
                 }
                 // Corner circles
                 c.forEachIndexed { idx, pt ->
-                    val r = if (idx == activeHandle) 13.dp.toPx() else 10.dp.toPx()
+                    val r = if (idx == activeHandle) 14.dp.toPx() else 10.dp.toPx()
                     drawCircle(color = accentColor, radius = r, center = pt)
-                    drawCircle(color = Color(0xFFE2E8F0), radius = r - 3.dp.toPx(), center = pt)
+                    drawCircle(color = Color(0xFFF1F5F9), radius = r - 3.dp.toPx(), center = pt)
                 }
             }
         }
