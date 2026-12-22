@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
@@ -108,7 +110,8 @@ fun HomeScreen(
     onShareDoc: (DocItem) -> Unit,
     onRenameDoc: (DocItem, String) -> Unit,
     onDeleteDoc: (DocItem) -> Unit,
-    onSeeAllFiles: () -> Unit
+    onSeeAllFiles: () -> Unit,
+    onOpenAccount: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
@@ -171,36 +174,27 @@ fun HomeScreen(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Row(
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .background(colors.surface)
-                    .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
-                    .clickable { onOpenAnyFile() }
-                    .padding(horizontal = 13.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .border(1.dp, ext.cardBorder, CircleShape)
+                    .clickable { onOpenAccount() },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.FolderOpen,
-                    contentDescription = "Open file",
+                    imageVector = Icons.Outlined.Person,
+                    contentDescription = "Account",
                     tint = colors.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Open",
-                    color = colors.onSurface,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp)
         ) {
             // Clean 2×2 PDF tools grid — full labels, zero truncation, compact vertical footprint
             item {
@@ -632,7 +626,7 @@ fun FilesVaultScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 108.dp)
             ) {
                 items(sorted, key = { it.id }) { doc ->
                     DocumentListRow(
@@ -654,7 +648,8 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
     onUpdateSettings: ((FSuiteSettings) -> FSuiteSettings) -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onBack: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
@@ -664,26 +659,32 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // Solid pinned header
-        Column(
+        // Solid pinned header with back arrow
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.background)
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Settings",
-                color = colors.onBackground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
-            Text(
-                text = "F-Suite v${BuildConfig.VERSION_NAME}",
-                color = ext.subtleValueText,
-                fontSize = 12.5.sp
-            )
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.onBackground)
+            }
+            Column {
+                Text(
+                    text = "Account & Settings",
+                    color = colors.onBackground,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                )
+                Text(
+                    text = "F-Suite v${BuildConfig.VERSION_NAME}",
+                    color = ext.subtleValueText,
+                    fontSize = 12.sp
+                )
+            }
         }
 
         LazyColumn(

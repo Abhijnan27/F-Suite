@@ -452,8 +452,8 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     when (val screen = activeScreen) {
                         ActiveScreen.Tabs -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.fillMaxSize()) {
                                     when (currentTab) {
                                         MainTab.HOME -> HomeScreen(
                                             documents = documents,
@@ -486,7 +486,8 @@ class MainActivity : ComponentActivity() {
                                             onDeleteDoc = { doc ->
                                                 scope.launch { docRepo.deleteDocument(doc) }
                                             },
-                                            onSeeAllFiles = { currentTab = MainTab.FILES }
+                                            onSeeAllFiles = { currentTab = MainTab.FILES },
+                                            onOpenAccount = { currentTab = MainTab.SETTINGS }
                                         )
                                         MainTab.FILES -> FilesVaultScreen(
                                             documents = documents,
@@ -523,17 +524,21 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     isCheckingUpdate = false
                                                 }
-                                            }
+                                            },
+                                            onBack = { currentTab = MainTab.HOME }
                                         )
                                     }
                                 }
 
-                                // Solid, non-overlapping bottom navigation bar
-                                BottomDockBar(
-                                    currentTab = currentTab,
-                                    onTabSelected = { currentTab = it },
-                                    onScanClick = { startScanner() }
-                                )
+                                // Transparently overlapping bottom dock with large center Scan button
+                                if (currentTab != MainTab.SETTINGS) {
+                                    BottomDockBar(
+                                        currentTab = currentTab,
+                                        onTabSelected = { currentTab = it },
+                                        onScanClick = { startScanner() },
+                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                    )
+                                }
                             }
                         }
 
@@ -1038,73 +1043,68 @@ private fun BottomDockBar(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
 
-    Column(
+    // Transparently overlapping container so the large circular Scan button rises cleanly above the bar!
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.surface)
+            .background(Color.Transparent)
     ) {
-        HorizontalDivider(color = ext.dividerColor, thickness = 1.dp)
-        Row(
+        Column(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface.copy(alpha = 0.96f))
         ) {
-            DockTabItem(
-                icon = Icons.Outlined.Home,
-                label = "Home",
-                selected = currentTab == MainTab.HOME,
-                modifier = Modifier.weight(1f)
-            ) { onTabSelected(MainTab.HOME) }
-
-            DockTabItem(
-                icon = Icons.Outlined.Folder,
-                label = "Files",
-                selected = currentTab == MainTab.FILES,
-                modifier = Modifier.weight(1f)
-            ) { onTabSelected(MainTab.FILES) }
-
-            // Iconic BrandVolt Scan action — balanced width, zero wrapping
-            Column(
+            HorizontalDivider(color = ext.dividerColor, thickness = 1.dp)
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onScanClick() }
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 46.dp, height = 32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BrandVolt),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DocumentScanner,
-                        contentDescription = "Scan",
-                        tint = BrandVoltDarkText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "Scan",
-                    color = colors.onSurface,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+                DockTabItem(
+                    icon = Icons.Outlined.Home,
+                    label = "Home",
+                    selected = currentTab == MainTab.HOME,
+                    modifier = Modifier.weight(1f)
+                ) { onTabSelected(MainTab.HOME) }
 
-            DockTabItem(
-                icon = Icons.Outlined.Settings,
-                label = "Settings",
-                selected = currentTab == MainTab.SETTINGS,
-                modifier = Modifier.weight(1f)
-            ) { onTabSelected(MainTab.SETTINGS) }
+                // Center gap reserved for the large floating Scan button
+                Spacer(Modifier.width(96.dp))
+
+                DockTabItem(
+                    icon = Icons.Outlined.Folder,
+                    label = "Files",
+                    selected = currentTab == MainTab.FILES,
+                    modifier = Modifier.weight(1f)
+                ) { onTabSelected(MainTab.FILES) }
+            }
+        }
+
+        // Large prominent floating circular BrandVolt Scan button overlapping the bar border
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 26.dp)
+                .size(66.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(BrandVolt.copy(alpha = 0.92f))
+                .border(
+                    width = 3.5.dp,
+                    color = colors.surface.copy(alpha = 0.72f),
+                    shape = androidx.compose.foundation.shape.CircleShape
+                )
+                .clickable { onScanClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DocumentScanner,
+                contentDescription = "Scan",
+                tint = BrandVoltDarkText,
+                modifier = Modifier.size(30.dp)
+            )
         }
     }
 }
