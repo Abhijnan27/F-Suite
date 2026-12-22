@@ -688,14 +688,18 @@ private fun PdfOverviewCard(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExcelSpreadsheetViewer(file: File, extension: String) {
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
 
     var workbook by remember { mutableStateOf<WorkbookData?>(null) }
     var activeSheetIdx by remember { mutableIntStateOf(0) }
-    var selectedCell by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selectedPos by remember { mutableStateOf<Pair<Int, Int>?>(null) } // (rowIdx, colIdx)
+    var formulaText by remember { mutableStateOf("") }
+    var hasUnsavedEdits by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
 
     LaunchedEffect(file.absolutePath) {
         withContext(Dispatchers.IO) {
@@ -739,6 +743,62 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
         return
     }
 
+    fun updateCell(rIdx: Int, cIdx: Int, newValue: String) {
+        val currentSheets = wb.sheets.toMutableList()
+        val s = currentSheets.getOrNull(activeSheetIdx) ?: return
+        val newRows = s.rows.toMutableList()
+        while (newRows.size <= rIdx) newRows.add(emptyList())
+        val row = newRows[rIdx].toMutableList()
+        while (row.size <= cIdx) row.add("")
+        row[cIdx] = newValue
+        newRows[rIdx] = row
+        val newColCount = maxOf(s.columnCount, cIdx + 1)
+        currentSheets[activeSheetIdx] = s.copy(rows = newRows, columnCount = newColCount)
+        workbook = wb.copy(sheets = currentSheets)
+        hasUnsavedEdits = true
+    }
+
+    fun addRow() {
+        val currentSheets = wb.sheets.toMutableList()
+        val s = currentSheets.getOrNull(activeSheetIdx) ?: return
+        val newRows = s.rows.toMutableList().apply {
+            add(List(s.columnCount.coerceAtLeast(1)) { "" })
+        }
+        currentSheets[activeSheetIdx] = s.copy(rows = newRows)
+        workbook = wb.copy(sheets = currentSheets)
+        hasUnsavedEdits = true
+    }
+
+    fun addColumn() {
+        val currentSheets = wb.sheets.toMutableList()
+        val s = currentSheets.getOrNull(activeSheetIdx) ?: return
+        currentSheets[activeSheetIdx] = s.copy(columnCount = s.columnCount + 1)
+        workbook = wb.copy(sheets = currentSheets)
+        hasUnsavedEdits = true
+    }
+
+    fun exportCsv() {
+        try {
+            val outDir = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOCUMENTS
+            ).let { File(it, "F-Suite") }.apply { mkdirs() }
+            val baseName = file.nameWithoutExtension.replace(Regex("^[0-9]+_"), "")
+            val outFile = File(outDir, "${baseName}_edited.csv")
+            val csvText = sheet.rows.joinToString("\n") { row ->
+                row.joinToString(",") { cell ->
+                    if (cell.contains(",") || cell.contains("\"") || cell.contains("\n")) {
+                        "\"${cell.replace("\"", "\"\"")}\""
+                    } else cell
+                }
+            }
+            outFile.writeText(csvText, Charsets.UTF_8)
+            hasUnsavedEdits = false
+            Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val hScroll = rememberScrollState()
     val filteredRows = remember(sheet, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.US)
@@ -748,80 +808,156 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
         }
     }
 
+    val activeRef = selectedPos?.let { (r, c) -> "${OfficeParsers.columnLetter(c)}${r + 1}" } ?: "A1"
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Formula / active cell inspector bar
+        // Editable Formula Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surfaceVariant)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = selectedCell?.first ?: "A1",
-                color = BrandVolt,
+                text = activeRef,
+                color = ext.accentInteractive,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(colors.surface)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
             )
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = selectedCell?.second ?: "Tap any cell to inspect value",
-                color = colors.onSurface,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+            OutlinedTextField(
+                value = formulaText,
+                onValueChange = { formulaText = it },
+                placeholder = { Text("Select cell to edit...", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ext.accentInteractive,
+                    unfocusedBorderColor = ext.cardBorder,
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface
+                )
             )
+            if (selectedPos != null) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BrandVolt)
+                        .clickable {
+                            val (r, c) = selectedPos!!
+                            updateCell(r, c, formulaText)
+                            Toast.makeText(context, "Updated $activeRef", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text("Set", color = BrandVoltDarkText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Compact Edit & Zoom Toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactChipButton("+ Row") { addRow() }
+                CompactChipButton("+ Col") { addColumn() }
+                CompactChipButton(if (hasUnsavedEdits) "Save*" else "Export CSV", highlight = hasUnsavedEdits) {
+                    exportCsv()
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactChipButton("−") { zoomScale = (zoomScale - 0.15f).coerceIn(0.65f, 2.4f) }
+                Text(
+                    text = "${(zoomScale * 100).toInt()}%",
+                    color = colors.onSurface,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                CompactChipButton("+") { zoomScale = (zoomScale + 0.15f).coerceIn(0.65f, 2.4f) }
+            }
         }
 
         // Compact search bar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search rows...", fontSize = 12.5.sp) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
+            placeholder = { Text("Search rows...", fontSize = 12.sp) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(16.dp)) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = BrandVolt,
+                focusedBorderColor = ext.accentInteractive,
                 unfocusedBorderColor = ext.cardBorder
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         )
 
-        // Sheet grid
-        val colWidth = 116.dp
-        val rowNumWidth = 44.dp
-        Box(modifier = Modifier.weight(1f).fillMaxWidth().horizontalScroll(hScroll)) {
+        // Zoomable Sheet Grid (supports 2-finger pinch-to-zoom smoothly!)
+        val colWidth = (116f * zoomScale).dp
+        val rowHeight = (36f * zoomScale).dp
+        val headerHeight = (32f * zoomScale).dp
+        val rowNumWidth = (42f * zoomScale).dp
+        val cellFont = (12f * zoomScale).sp
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val z = event.calculateZoom()
+                                if (z != 1f) {
+                                    zoomScale = (zoomScale * z).coerceIn(0.65f, 2.4f)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .horizontalScroll(hScroll)
+        ) {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 stickyHeader {
                     Row(modifier = Modifier.background(colors.surfaceVariant)) {
                         Box(
                             modifier = Modifier
                                 .width(rowNumWidth)
-                                .height(32.dp)
+                                .height(headerHeight)
                                 .border(0.5.dp, ext.cardBorder),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("#", color = ext.subtleValueText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("#", color = ext.subtleValueText, fontSize = (10.5f * zoomScale).sp, fontWeight = FontWeight.Bold)
                         }
                         for (c in 0 until sheet.columnCount) {
                             Box(
                                 modifier = Modifier
                                     .width(colWidth)
-                                    .height(32.dp)
+                                    .height(headerHeight)
                                     .border(0.5.dp, ext.cardBorder),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = OfficeParsers.columnLetter(c),
                                     color = ext.subtleValueText,
-                                    fontSize = 11.sp,
+                                    fontSize = (10.5f * zoomScale).sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -840,7 +976,7 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
                         Box(
                             modifier = Modifier
                                 .width(rowNumWidth)
-                                .height(36.dp)
+                                .height(rowHeight)
                                 .background(colors.surfaceVariant.copy(alpha = 0.45f))
                                 .border(0.5.dp, ext.cardBorder),
                             contentAlignment = Alignment.Center
@@ -848,22 +984,21 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
                             Text(
                                 text = "${origRowIdx + 1}",
                                 color = ext.subtleValueText,
-                                fontSize = 10.5.sp
+                                fontSize = (10f * zoomScale).sp
                             )
                         }
                         for (c in 0 until sheet.columnCount) {
                             val valText = cells.getOrNull(c) ?: ""
-                            val ref = "${OfficeParsers.columnLetter(c)}${origRowIdx + 1}"
-                            val isSelected = selectedCell?.first == ref
+                            val isSelected = selectedPos?.first == origRowIdx && selectedPos?.second == c
                             val isMatch = searchQuery.isNotBlank() &&
                                 valText.contains(searchQuery.trim(), ignoreCase = true)
                             Box(
                                 modifier = Modifier
                                     .width(colWidth)
-                                    .height(36.dp)
+                                    .height(rowHeight)
                                     .background(
                                         when {
-                                            isSelected -> BrandVolt.copy(alpha = 0.18f)
+                                            isSelected -> BrandVolt.copy(alpha = 0.22f)
                                             isMatch -> BrandVolt.copy(alpha = 0.10f)
                                             else -> Color.Transparent
                                         }
@@ -872,14 +1007,17 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
                                         width = if (isSelected) 1.5.dp else 0.5.dp,
                                         color = if (isSelected) BrandVolt else ext.cardBorder
                                     )
-                                    .clickable { selectedCell = ref to valText }
+                                    .clickable {
+                                        selectedPos = origRowIdx to c
+                                        formulaText = valText
+                                    }
                                     .padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 Text(
                                     text = valText,
                                     color = colors.onSurface,
-                                    fontSize = 12.sp,
+                                    fontSize = cellFont,
                                     fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -910,7 +1048,8 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
                             .background(if (selected) BrandVolt else colors.surfaceVariant)
                             .clickable {
                                 activeSheetIdx = idx
-                                selectedCell = null
+                                selectedPos = null
+                                formulaText = ""
                             }
                             .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
@@ -924,6 +1063,32 @@ private fun ExcelSpreadsheetViewer(file: File, extension: String) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactChipButton(
+    label: String,
+    highlight: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (highlight) BrandVolt else colors.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (highlight) BrandVoltDarkText else colors.onSurface,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1104,95 +1269,215 @@ private fun SlidesPresentationViewer(file: File, extension: String) {
     }
 
     val slide = list[currentIdx.coerceIn(0, list.lastIndex)]
+    var slideScale by remember { mutableFloatStateOf(1f) }
+    var slideOffsetX by remember { mutableFloatStateOf(0f) }
+    var slideOffsetY by remember { mutableFloatStateOf(0f) }
+    var isScrollDeck by remember { mutableStateOf(true) }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Main slide card (16:9 feel)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surface)
-                .border(1.dp, ext.cardBorder, RoundedCornerShape(18.dp))
-                .padding(22.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+    Box(modifier = Modifier.fillMaxSize().background(if (ext.isDark) Color(0xFF07080B) else Color(0xFFE2E6EC))) {
+        if (isScrollDeck) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (slideScale > 1.05f) {
+                                    slideScale = 1f; slideOffsetX = 0f; slideOffsetY = 0f
+                                } else {
+                                    slideScale = 2.0f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || slideScale > 1.03f) {
+                                    val z = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    if (z != 1f || (pressedCount == 1 && slideScale > 1.03f)) {
+                                        val next = (slideScale * z).coerceIn(1f, 3.5f)
+                                        slideScale = next
+                                        if (next <= 1.02f) {
+                                            slideScale = 1f; slideOffsetX = 0f; slideOffsetY = 0f
+                                        } else {
+                                            val mx = (size.width * (next - 1f)) * 0.5f
+                                            val my = (size.height * (next - 1f)) * 0.5f
+                                            slideOffsetX = (slideOffsetX + pan.x).coerceIn(-mx, mx)
+                                            slideOffsetY = (slideOffsetY + pan.y).coerceIn(-my, my)
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
             ) {
-                Text(
-                    text = "SLIDE ${slide.number}",
-                    color = BrandVolt,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Text(
-                    text = "${currentIdx + 1} of ${list.size}",
-                    color = ext.subtleValueText,
-                    fontSize = 11.5.sp
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = slide.title,
-                color = colors.onSurface,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 27.sp
-            )
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = ext.dividerColor)
-            Spacer(Modifier.height(16.dp))
-            slide.bullets.forEach { bullet ->
-                Row(modifier = Modifier.padding(bottom = 10.dp)) {
-                    Text("•  ", color = BrandVolt, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = bullet,
-                        color = colors.onSurface.copy(alpha = 0.9f),
-                        fontSize = 14.5.sp,
-                        lineHeight = 22.sp
-                    )
+                LazyColumn(
+                    userScrollEnabled = slideScale <= 1.03f,
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = slideScale
+                            scaleY = slideScale
+                            translationX = slideOffsetX
+                            translationY = slideOffsetY
+                        }
+                ) {
+                    itemsIndexed(list) { idx, s ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.surface)
+                                .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
+                                .clickable { currentIdx = idx }
+                                .padding(20.dp)
+                        ) {
+                            Text(
+                                text = "SLIDE ${s.number}",
+                                color = ext.accentInteractive,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = s.title,
+                                color = colors.onSurface,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 25.sp
+                            )
+                            if (s.bullets.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                HorizontalDivider(color = ext.dividerColor)
+                                Spacer(Modifier.height(12.dp))
+                                s.bullets.forEach { bullet ->
+                                    Row(modifier = Modifier.padding(bottom = 8.dp)) {
+                                        Text("•  ", color = ext.accentInteractive, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = bullet,
+                                            color = colors.onSurface.copy(alpha = 0.9f),
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surface)
+                        .border(1.dp, ext.cardBorder, RoundedCornerShape(18.dp))
+                        .padding(22.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "SLIDE ${slide.number}",
+                        color = ext.accentInteractive,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = slide.title,
+                        color = colors.onSurface,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 27.sp
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider(color = ext.dividerColor)
+                    Spacer(Modifier.height(16.dp))
+                    slide.bullets.forEach { bullet ->
+                        Row(modifier = Modifier.padding(bottom = 10.dp)) {
+                            Text("•  ", color = ext.accentInteractive, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = bullet,
+                                color = colors.onSurface.copy(alpha = 0.9f),
+                                fontSize = 14.5.sp,
+                                lineHeight = 22.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(64.dp))
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Bottom pill: slide switcher / scroll toggle / zoom reset
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            shape = RoundedCornerShape(999.dp),
+            color = colors.surface.copy(alpha = 0.96f),
+            tonalElevation = 6.dp
         ) {
-            IconButton(
-                onClick = { if (currentIdx > 0) currentIdx-- },
-                enabled = currentIdx > 0,
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceVariant)
+                    .border(1.dp, ext.cardBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Outlined.ChevronLeft, "Previous", tint = colors.onSurface)
-            }
-            Text(
-                text = "${currentIdx + 1} / ${list.size}",
-                color = colors.onSurface,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            IconButton(
-                onClick = { if (currentIdx < list.lastIndex) currentIdx++ },
-                enabled = currentIdx < list.lastIndex,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceVariant)
-            ) {
-                Icon(Icons.Outlined.ChevronRight, "Next", tint = colors.onSurface)
+                if (!isScrollDeck) {
+                    IconButton(onClick = { if (currentIdx > 0) currentIdx-- }, enabled = currentIdx > 0, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.ChevronLeft, "Previous", tint = colors.onSurface)
+                    }
+                }
+                Text(
+                    text = "${currentIdx + 1} / ${list.size}",
+                    color = colors.onSurface,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!isScrollDeck) {
+                    IconButton(onClick = { if (currentIdx < list.lastIndex) currentIdx++ }, enabled = currentIdx < list.lastIndex, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.ChevronRight, "Next", tint = colors.onSurface)
+                    }
+                }
+                Text(
+                    text = if (isScrollDeck) "Slide view" else "Scroll view",
+                    color = ext.accentInteractive,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        slideScale = 1f; slideOffsetX = 0f; slideOffsetY = 0f
+                        isScrollDeck = !isScrollDeck
+                    }
+                )
+                if (isScrollDeck && slideScale > 1.05f) {
+                    Text(
+                        text = "${(slideScale * 100).toInt()}% • Reset",
+                        color = ext.accentInteractive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            slideScale = 1f; slideOffsetX = 0f; slideOffsetY = 0f
+                        }
+                    )
+                }
             }
         }
     }
