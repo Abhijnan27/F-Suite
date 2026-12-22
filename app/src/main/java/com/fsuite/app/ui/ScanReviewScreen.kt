@@ -2,6 +2,7 @@ package com.fsuite.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.PointF
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,16 +25,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,24 +59,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fsuite.app.data.PdfPageSize
@@ -89,14 +99,15 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.min
 
+private enum class ReviewTool { CROP, FILTER, ERASER }
+
 /**
- * F-Suite branded scan review & inline corner adjustment screen:
- * - Subtle centralized BrandVolt color system (zero Google blue)
- * - Drag corner handles DIRECTLY on the scanned image (no separate Crop button needed)
- * - Simple Rotate & Delete-current-page controls
- * - Multi-page thumbnail strip with instant tap-to-select & "+" Add Page
- * - Fixed single-line "Discard" & "Next" actions
- * - Save PDF dialog with PDF Name, Destination (Documents/F-Suite) & Page Size
+ * Adobe Scan-inspired review screen with F-Suite's subtle BrandVolt theme:
+ * - Inline crop frame with 4 corner circles + 4 edge midpoint bars
+ * - Page switcher (< Page X of Y >) + quick Add Page & Delete Page
+ * - Toolbar: Retake, Crop, Rotate, Filter, Magic Eraser
+ * - Fixed single-line "Keep scan" & "Save PDF" pills
+ * - Save PDF dialog with PDF name, Destination (Documents/F-Suite) & Page size
  */
 @Composable
 fun ScanReviewScreen(
@@ -109,58 +120,64 @@ fun ScanReviewScreen(
     onDeletePage: (String) -> Unit,
     onDiscardAll: () -> Unit,
     onKeepScanning: () -> Unit,
+    onRetakePage: (Int) -> Unit,
     onSavePdf: (fileName: String, pageSize: PdfPageSize) -> Unit,
     onBack: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
-    val subtleAccent = if (ext.isDark) BrandVoltSubtle else Color(0xFF4D7C0F)
-    val buttonFill = if (ext.isDark) BrandVoltSubtle else BrandVolt
+    val accent = BrandVoltSubtle
 
     var currentIdx by remember { mutableIntStateOf(pages.lastIndex.coerceAtLeast(0)) }
     val safeIdx = currentIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val activePage = pages.getOrNull(safeIdx)
 
+    var activeTool by remember { mutableStateOf(ReviewTool.CROP) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
-    var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var draftFileName by remember {
         mutableStateOf("Scan_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
     }
     var selectedPageSize by remember { mutableStateOf(defaultPageSize) }
+    val liveEraseStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
 
-    // Keep index valid when new pages arrive from ML Kit
     LaunchedEffect(pages.size) {
-        if (currentIdx >= pages.size) {
-            currentIdx = (pages.size - 1).coerceAtLeast(0)
-        }
+        if (currentIdx >= pages.size) currentIdx = (pages.size - 1).coerceAtLeast(0)
     }
 
-    // Load rotated source image for direct inline corner dragging (100% natural, zero brightening!)
-    LaunchedEffect(activePage?.rawFile?.absolutePath, activePage?.rotationSteps) {
+    LaunchedEffect(
+        activePage?.rawFile?.absolutePath,
+        activePage?.rotationSteps,
+        activePage?.filter,
+        activePage?.eraseStrokes?.size,
+        activeTool
+    ) {
         val page = activePage ?: return@LaunchedEffect
-        baseBitmap = withContext(Dispatchers.IO) {
-            val raw = DocumentProcessor.decodeFileBounded(page.rawFile, maxDim = 1600) ?: return@withContext null
-            val rot = (page.rotationSteps % 4) * 90f
-            if (rot != 0f) DocumentProcessor.rotateBitmap(raw, rot, recycleSource = true) else raw
+        previewBitmap = withContext(Dispatchers.IO) {
+            if (activeTool == ReviewTool.CROP) {
+                val raw = DocumentProcessor.decodeFileBounded(page.rawFile, maxDim = 1500) ?: return@withContext null
+                val rot = (page.rotationSteps % 4) * 90f
+                if (rot != 0f) DocumentProcessor.rotateBitmap(raw, rot, recycleSource = true) else raw
+            } else {
+                DocumentProcessor.renderProcessedPage(page, maxDim = 1400)
+            }
         }
     }
 
     if (activePage == null) {
         Box(
-            modifier = Modifier.fillMaxSize().background(colors.background),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF101318)),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("No pages scanned", color = ext.subtleValueText, fontSize = 14.sp)
+                Text("No pages scanned", color = Color(0xFF94A3B8), fontSize = 14.sp)
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = onKeepScanning,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = buttonFill, contentColor = BrandVoltDarkText)
-                ) {
-                    Text("Scan page", fontWeight = FontWeight.SemiBold)
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = BrandVoltDarkText)
+                ) { Text("Scan page", fontWeight = FontWeight.SemiBold) }
             }
         }
         return
@@ -169,50 +186,37 @@ fun ScanReviewScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .background(Color(0xFF0E1116))
     ) {
-        // Clean pinned top header
+        // Dark sleek top bar (mirrors Adobe Scan focus mode)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
+                .background(Color(0xFF0E1116))
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.onSurface)
+            IconButton(onClick = { showDiscardConfirm = true }) {
+                Icon(Icons.Outlined.Home, "Home", tint = Color.White)
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Review scan",
-                    color = colors.onSurface,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Text(
-                    text = "Page ${safeIdx + 1} of ${pages.size}  •  Drag corners to adjust",
-                    color = ext.subtleValueText,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            // Simple one-tap Rotate button
-            IconButton(
-                onClick = {
-                    onUpdatePage(
-                        activePage.copy(
-                            rotationSteps = (activePage.rotationSteps + 1) % 4,
-                            quad = DocQuad.defaultInset(0f)
-                        )
-                    )
+            Text(
+                text = draftFileName,
+                color = Color.White,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).clickable { showSaveDialog = true }
+            )
+            if (activeTool == ReviewTool.ERASER && activePage.eraseStrokes.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        onUpdatePage(activePage.copy(eraseStrokes = activePage.eraseStrokes.dropLast(1)))
+                    }
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Undo, "Undo erase", tint = accent)
                 }
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.RotateRight, "Rotate", tint = colors.onSurface)
             }
-            // Delete ONLY the currently selected page
             IconButton(
                 onClick = {
                     val targetId = activePage.id
@@ -220,177 +224,202 @@ fun ScanReviewScreen(
                     if (currentIdx > 0 && currentIdx >= pages.size - 1) currentIdx--
                 }
             ) {
-                Icon(Icons.Outlined.DeleteOutline, "Delete page", tint = colors.onSurface)
+                Icon(Icons.Outlined.DeleteOutline, "Delete page", tint = Color.White.copy(alpha = 0.85f))
             }
         }
-        HorizontalDivider(color = ext.dividerColor)
 
-        // Saving progress bar
         if (isSavingPdf) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .background(Color(0xFF171B22))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(saveProgressText, color = subtleAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
+                Text(saveProgressText, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(5.dp))
                 LinearProgressIndicator(
                     progress = { saveProgressFraction },
-                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
-                    color = subtleAccent,
-                    trackColor = colors.background
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                    color = accent,
+                    trackColor = Color(0xFF282E3A)
                 )
             }
         }
 
-        // Main preview WITH inline draggable corner adjustment handles right on the image!
+        // Main preview canvas with inline Adobe-style crop handles OR Magic Eraser
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(if (ext.isDark) Color(0xFF0A0C10) else Color(0xFFE7EAEF))
-                .padding(16.dp),
+                .background(Color(0xFF1B1F27))
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            val bmp = baseBitmap
+            val bmp = previewBitmap
             if (bmp != null && !bmp.isRecycled) {
-                InlineCornerAdjuster(
-                    bitmap = bmp,
-                    quad = activePage.quad,
-                    accentColor = subtleAccent,
-                    handleFill = buttonFill,
-                    onQuadChanged = { newQuad -> onUpdatePage(activePage.copy(quad = newQuad)) }
-                )
-            } else {
-                CircularProgressIndicator(color = subtleAccent, strokeWidth = 2.5.dp)
-            }
-
-            // Subtle reset-corners pill (only shown when user has adjusted corners inward)
-            val isAdjusted = activePage.quad.areaFraction() < 0.96f
-            if (isAdjusted) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.surface.copy(alpha = 0.92f))
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(999.dp))
-                        .clickable { onUpdatePage(activePage.copy(quad = DocQuad.defaultInset(0f))) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Refresh, null, tint = subtleAccent, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset", color = colors.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-
-        // Subtle filter strip (Natural / Original is default — 100% untouched color)
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.surface)
-                .padding(top = 10.dp, bottom = 6.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            itemsIndexed(ScanFilter.entries) { _, filter ->
-                val selected = activePage.filter == filter
-                val displayName = if (filter == ScanFilter.ORIGINAL) "Natural" else filter.shortLabel
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            when {
-                                selected && ext.isDark -> BrandVoltSubtle.copy(alpha = 0.22f)
-                                selected -> Color(0xFF0F172A)
-                                else -> colors.surfaceVariant
+                when (activeTool) {
+                    ReviewTool.CROP -> AdobeStyleCropper(
+                        bitmap = bmp,
+                        quad = activePage.quad,
+                        accentColor = accent,
+                        onQuadChanged = { nextQuad -> onUpdatePage(activePage.copy(quad = nextQuad)) }
+                    )
+                    ReviewTool.ERASER -> MagicEraserCanvas(
+                        bitmap = bmp,
+                        accentColor = accent,
+                        liveStroke = liveEraseStroke,
+                        onStrokeFinished = { stroke ->
+                            if (stroke.size >= 2) {
+                                onUpdatePage(activePage.copy(eraseStrokes = activePage.eraseStrokes + listOf(stroke)))
                             }
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected && ext.isDark) BrandVoltSubtle.copy(alpha = 0.6f) else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clickable { onUpdatePage(activePage.copy(filter = filter)) }
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = displayName,
-                        color = when {
-                            selected && ext.isDark -> BrandVolt
-                            selected -> Color.White
-                            else -> colors.onSurface
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false
+                        }
+                    )
+                    ReviewTool.FILTER -> Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Scanned page ${safeIdx + 1}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
+            } else {
+                CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
             }
         }
 
-        HorizontalDivider(color = ext.dividerColor)
-
-        // Multi-page thumbnail strip + "+" Add Page button
+        // Page switcher row: <  [+]  [Page X of Y]  >
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .background(Color(0xFF1B1F27))
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            IconButton(
+                onClick = { if (safeIdx > 0) currentIdx = safeIdx - 1 },
+                enabled = safeIdx > 0,
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF0E1116))
             ) {
-                itemsIndexed(pages, key = { _, p -> p.id }) { idx, page ->
-                    PageThumbnailTile(
-                        page = page,
-                        pageNumber = idx + 1,
-                        selected = idx == safeIdx,
-                        borderColor = subtleAccent,
-                        onClick = { currentIdx = idx }
+                Icon(
+                    Icons.Outlined.ChevronLeft,
+                    "Previous page",
+                    tint = if (safeIdx > 0) Color.White else Color.White.copy(alpha = 0.25f)
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0E1116))
+                        .clickable { onKeepScanning() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.AddPhotoAlternate, "Add page", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF0E1116))
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Page ${safeIdx + 1} of ${pages.size}",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            // Clean "+" Add page button
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.surfaceVariant)
-                    .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
-                    .clickable { onKeepScanning() },
-                contentAlignment = Alignment.Center
+
+            IconButton(
+                onClick = { if (safeIdx < pages.lastIndex) currentIdx = safeIdx + 1 },
+                enabled = safeIdx < pages.lastIndex,
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF0E1116))
             ) {
-                Icon(Icons.Outlined.Add, "Add page", tint = colors.onSurface, modifier = Modifier.size(22.dp))
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    "Next page",
+                    tint = if (safeIdx < pages.lastIndex) Color.White else Color.White.copy(alpha = 0.25f)
+                )
             }
         }
 
-        HorizontalDivider(color = ext.dividerColor)
+        // Optional Filter tray (shown when Filter tool is tapped)
+        if (activeTool == ReviewTool.FILTER) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF141820))
+                    .padding(vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ScanFilter.entries) { filter ->
+                    val selected = activePage.filter == filter
+                    val label = if (filter == ScanFilter.ORIGINAL) "Natural" else filter.shortLabel
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) accent else Color(0xFF232833))
+                            .clickable { onUpdatePage(activePage.copy(filter = filter)) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) BrandVoltDarkText else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
 
-        // Fixed single-line Discard & Next buttons (zero wrapping or scrolling!)
+        // Adobe Scan-style bottom tool strip: Retake, Crop, Rotate, Filter, Eraser
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
+                .background(Color(0xFF0E1116))
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ScanBarTool(Icons.Outlined.CameraAlt, "Retake", false) { onRetakePage(safeIdx) }
+            ScanBarTool(Icons.Outlined.Crop, "Crop", activeTool == ReviewTool.CROP) { activeTool = ReviewTool.CROP }
+            ScanBarTool(Icons.AutoMirrored.Outlined.RotateRight, "Rotate", false) {
+                onUpdatePage(
+                    activePage.copy(
+                        rotationSteps = (activePage.rotationSteps + 1) % 4,
+                        quad = DocQuad.defaultInset(0f)
+                    )
+                )
+            }
+            ScanBarTool(Icons.Outlined.Tune, "Filter", activeTool == ReviewTool.FILTER) { activeTool = ReviewTool.FILTER }
+            ScanBarTool(Icons.Outlined.AutoFixHigh, "Eraser", activeTool == ReviewTool.ERASER) { activeTool = ReviewTool.ERASER }
+        }
+
+        // Fixed single-line Keep scan & Save PDF buttons (zero wrapping/moving!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF0E1116))
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp, top = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedButton(
-                onClick = { showDiscardConfirm = true },
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, ext.cardBorder),
-                modifier = Modifier.weight(1f).height(48.dp)
+                onClick = onKeepScanning,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                modifier = Modifier.weight(1f).height(46.dp)
             ) {
                 Text(
-                    text = "Discard",
-                    color = colors.onSurface,
+                    text = "Keep scan",
+                    color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -400,15 +429,12 @@ fun ScanReviewScreen(
             Button(
                 onClick = { showSaveDialog = true },
                 enabled = !isSavingPdf,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = buttonFill,
-                    contentColor = BrandVoltDarkText
-                ),
-                modifier = Modifier.weight(1f).height(48.dp)
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = BrandVoltDarkText),
+                modifier = Modifier.weight(1f).height(46.dp)
             ) {
                 Text(
-                    text = "Next",
+                    text = "Save PDF",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -418,51 +444,31 @@ fun ScanReviewScreen(
         }
     }
 
-    // Discard confirmation
     if (showDiscardConfirm) {
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
             containerColor = colors.surface,
-            title = { Text("Discard scan?", color = colors.onSurface, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    text = "All ${pages.size} scanned ${if (pages.size == 1) "page" else "pages"} will be removed.",
-                    color = ext.subtleValueText,
-                    fontSize = 13.5.sp
-                )
-            },
+            title = { Text("Leave scan?", color = colors.onSurface, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Discard all ${pages.size} scanned page(s)?", color = ext.subtleValueText) },
             confirmButton = {
                 Button(
-                    onClick = {
-                        showDiscardConfirm = false
-                        onDiscardAll()
-                    },
+                    onClick = { showDiscardConfirm = false; onDiscardAll() },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = Color.White)
-                ) {
-                    Text("Discard", fontWeight = FontWeight.SemiBold)
-                }
+                ) { Text("Discard", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardConfirm = false }) {
-                    Text("Cancel", color = ext.subtleValueText)
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium)
                 }
             }
         )
     }
 
-    // Save PDF Pop-Up: PDF Name + Destination + Page Size
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
             containerColor = colors.surface,
-            title = {
-                Text(
-                    text = "Save PDF",
-                    color = colors.onSurface,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
+            title = { Text("Save PDF", color = colors.onSurface, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -472,13 +478,11 @@ fun ScanReviewScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = subtleAccent,
-                            focusedLabelColor = subtleAccent
+                            focusedBorderColor = Color(0xFF4D7C0F),
+                            focusedLabelColor = Color(0xFF4D7C0F)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    // Destination folder indicator directly below PDF name
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -487,24 +491,13 @@ fun ScanReviewScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            tint = subtleAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Outlined.Folder, null, tint = Color(0xFF4D7C0F), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(9.dp))
                         Column {
                             Text("Destination", color = ext.subtleValueText, fontSize = 10.5.sp)
-                            Text(
-                                text = "Documents/F-Suite",
-                                color = colors.onSurface,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Text("Documents/F-Suite", color = colors.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                         }
                     }
-
                     Text("Page size", color = ext.subtleValueText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfPageSize.entries.forEach { sz ->
@@ -513,24 +506,14 @@ fun ScanReviewScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        when {
-                                            selected && ext.isDark -> BrandVoltSubtle
-                                            selected -> Color(0xFF0F172A)
-                                            else -> colors.surfaceVariant
-                                        }
-                                    )
+                                    .background(if (selected) accent else colors.surfaceVariant)
                                     .clickable { selectedPageSize = sz }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (sz == PdfPageSize.FIT_IMAGE) "Fit" else sz.label,
-                                    color = when {
-                                        selected && ext.isDark -> BrandVoltDarkText
-                                        selected -> Color.White
-                                        else -> colors.onSurface
-                                    },
+                                    color = if (selected) BrandVoltDarkText else colors.onSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -548,14 +531,12 @@ fun ScanReviewScreen(
                         onSavePdf(draftFileName.trim().ifBlank { "F-Suite_Scan" }, selectedPageSize)
                     },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = buttonFill, contentColor = BrandVoltDarkText)
-                ) {
-                    Text("Save PDF", fontWeight = FontWeight.Bold)
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = BrandVoltDarkText)
+                ) { Text("Save PDF", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) {
-                    Text("Cancel", color = ext.subtleValueText)
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium)
                 }
             }
         )
@@ -563,74 +544,46 @@ fun ScanReviewScreen(
 }
 
 @Composable
-private fun PageThumbnailTile(
-    page: ScannedPage,
-    pageNumber: Int,
-    selected: Boolean,
-    borderColor: Color,
+private fun ScanBarTool(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
     onClick: () -> Unit
 ) {
-    var thumb by remember(page.rawFile.absolutePath, page.rotationSteps) { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(page.rawFile.absolutePath, page.rotationSteps) {
-        thumb = withContext(Dispatchers.IO) {
-            val raw = DocumentProcessor.decodeFileBounded(page.rawFile, maxDim = 200) ?: return@withContext null
-            val rot = (page.rotationSteps % 4) * 90f
-            if (rot != 0f) DocumentProcessor.rotateBitmap(raw, rot, recycleSource = true) else raw
-        }
-    }
-
-    Box(
+    val tint = if (active) BrandVoltSubtle else Color.White.copy(alpha = 0.85f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .size(width = 48.dp, height = 62.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF1B1F28))
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) borderColor else Color(0x28FFFFFF),
-                shape = RoundedCornerShape(10.dp)
-            )
             .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
-        thumb?.let { b ->
-            if (!b.isRecycled) {
-                Image(
-                    bitmap = b.asImageBitmap(),
-                    contentDescription = "Page $pageNumber",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 3.dp)
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(if (selected) borderColor else Color.Black.copy(alpha = 0.65f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "$pageNumber",
-                color = if (selected) Color.White else Color.White,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 10.5.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
+/**
+ * Adobe Scan-style crop frame: 4 draggable corner circles + 4 draggable edge midpoint bars.
+ */
 @Composable
-private fun InlineCornerAdjuster(
+private fun AdobeStyleCropper(
     bitmap: Bitmap,
     quad: DocQuad,
     accentColor: Color,
-    handleFill: Color,
     onQuadChanged: (DocQuad) -> Unit
 ) {
     val density = LocalDensity.current
-    var activeCorner by remember { mutableIntStateOf(-1) }
+    // 0..3 = TL, TR, BR, BL corners; 4..7 = Top, Right, Bottom, Left midpoint edge bars
+    var activeHandle by remember { mutableIntStateOf(-1) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val boxW = with(density) { maxWidth.toPx() }
@@ -644,7 +597,7 @@ private fun InlineCornerAdjuster(
         Box(modifier = Modifier.fillMaxSize()) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Scanned page preview",
+                contentDescription = "Adjust document borders",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
@@ -654,61 +607,195 @@ private fun InlineCornerAdjuster(
                     .pointerInput(quad, drawW, drawH, left, top) {
                         detectDragGestures(
                             onDragStart = { start ->
-                                val corners = quad.asList().map {
-                                    Offset(left + it.x * drawW, top + it.y * drawH)
-                                }
+                                val c = quad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
+                                val mids = listOf(
+                                    Offset((c[0].x + c[1].x) / 2f, (c[0].y + c[1].y) / 2f),
+                                    Offset((c[1].x + c[2].x) / 2f, (c[1].y + c[2].y) / 2f),
+                                    Offset((c[2].x + c[3].x) / 2f, (c[2].y + c[3].y) / 2f),
+                                    Offset((c[3].x + c[0].x) / 2f, (c[3].y + c[0].y) / 2f)
+                                )
                                 var bestIdx = -1
-                                var bestDist = 120f
-                                corners.forEachIndexed { idx, pt ->
+                                var bestDist = 110f
+                                (c + mids).forEachIndexed { idx, pt ->
                                     val d = hypot(start.x - pt.x, start.y - pt.y)
-                                    if (d < bestDist) {
-                                        bestDist = d
-                                        bestIdx = idx
-                                    }
+                                    if (d < bestDist) { bestDist = d; bestIdx = idx }
                                 }
-                                activeCorner = bestIdx
+                                activeHandle = bestIdx
                             },
-                            onDragEnd = { activeCorner = -1 },
-                            onDragCancel = { activeCorner = -1 },
-                            onDrag = { change, _ ->
-                                val idx = activeCorner
-                                if (idx < 0) return@detectDragGestures
+                            onDragEnd = { activeHandle = -1 },
+                            onDragCancel = { activeHandle = -1 },
+                            onDrag = { change, drag ->
+                                val h = activeHandle
+                                if (h < 0) return@detectDragGestures
                                 change.consume()
                                 val nx = ((change.position.x - left) / drawW).coerceIn(0f, 1f)
                                 val ny = ((change.position.y - top) / drawH).coerceIn(0f, 1f)
-                                val p = PointF(nx, ny)
-                                val updated = when (idx) {
-                                    0 -> quad.copy(topLeft = p)
-                                    1 -> quad.copy(topRight = p)
-                                    2 -> quad.copy(bottomRight = p)
-                                    else -> quad.copy(bottomLeft = p)
+                                val dx = drag.x / drawW
+                                val dy = drag.y / drawH
+                                val updated = when (h) {
+                                    0 -> quad.copy(topLeft = PointF(nx, ny))
+                                    1 -> quad.copy(topRight = PointF(nx, ny))
+                                    2 -> quad.copy(bottomRight = PointF(nx, ny))
+                                    3 -> quad.copy(bottomLeft = PointF(nx, ny))
+                                    4 -> quad.copy(
+                                        topLeft = PointF(quad.topLeft.x, (quad.topLeft.y + dy).coerceIn(0f, 0.95f)),
+                                        topRight = PointF(quad.topRight.x, (quad.topRight.y + dy).coerceIn(0f, 0.95f))
+                                    )
+                                    5 -> quad.copy(
+                                        topRight = PointF((quad.topRight.x + dx).coerceIn(0.05f, 1f), quad.topRight.y),
+                                        bottomRight = PointF((quad.bottomRight.x + dx).coerceIn(0.05f, 1f), quad.bottomRight.y)
+                                    )
+                                    6 -> quad.copy(
+                                        bottomLeft = PointF(quad.bottomLeft.x, (quad.bottomLeft.y + dy).coerceIn(0.05f, 1f)),
+                                        bottomRight = PointF(quad.bottomRight.x, (quad.bottomRight.y + dy).coerceIn(0.05f, 1f))
+                                    )
+                                    else -> quad.copy(
+                                        topLeft = PointF((quad.topLeft.x + dx).coerceIn(0f, 0.95f), quad.topLeft.y),
+                                        bottomLeft = PointF((quad.bottomLeft.x + dx).coerceIn(0f, 0.95f), quad.bottomLeft.y)
+                                    )
                                 }
                                 onQuadChanged(updated)
                             }
                         )
                     }
             ) {
-                val pts = quad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
+                val c = quad.asList().map { Offset(left + it.x * drawW, top + it.y * drawH) }
                 val poly = Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    lineTo(pts[1].x, pts[1].y)
-                    lineTo(pts[2].x, pts[2].y)
-                    lineTo(pts[3].x, pts[3].y)
+                    moveTo(c[0].x, c[0].y)
+                    lineTo(c[1].x, c[1].y)
+                    lineTo(c[2].x, c[2].y)
+                    lineTo(c[3].x, c[3].y)
                     close()
                 }
-                // Subtle crop border lines right on the image
+                // Crisp subtle BrandVolt border
                 drawPath(
                     path = poly,
-                    color = accentColor.copy(alpha = 0.85f),
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    color = accentColor,
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
-                // Clean draggable corner handles
-                pts.forEachIndexed { idx, pt ->
-                    val outerR = if (idx == activeCorner) 13.dp.toPx() else 10.dp.toPx()
-                    drawCircle(color = handleFill, radius = outerR, center = pt)
-                    drawCircle(color = Color(0xFF0F172A), radius = 3.5.dp.toPx(), center = pt)
+                // Edge midpoint pill bars (Top, Bottom horizontal; Left, Right vertical)
+                val topMid = Offset((c[0].x + c[1].x) / 2f, (c[0].y + c[1].y) / 2f)
+                val rightMid = Offset((c[1].x + c[2].x) / 2f, (c[1].y + c[2].y) / 2f)
+                val botMid = Offset((c[2].x + c[3].x) / 2f, (c[2].y + c[3].y) / 2f)
+                val leftMid = Offset((c[3].x + c[0].x) / 2f, (c[3].y + c[0].y) / 2f)
+
+                val barLong = 28.dp.toPx()
+                val barThick = 8.dp.toPx()
+                listOf(topMid, botMid).forEach { m ->
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(m.x - barLong / 2f, m.y - barThick / 2f),
+                        size = Size(barLong, barThick),
+                        cornerRadius = CornerRadius(4.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF0E1116),
+                        topLeft = Offset(m.x - barLong / 2f + 2.dp.toPx(), m.y - barThick / 2f + 2.dp.toPx()),
+                        size = Size(barLong - 4.dp.toPx(), barThick - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx())
+                    )
+                }
+                listOf(leftMid, rightMid).forEach { m ->
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(m.x - barThick / 2f, m.y - barLong / 2f),
+                        size = Size(barThick, barLong),
+                        cornerRadius = CornerRadius(4.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF0E1116),
+                        topLeft = Offset(m.x - barThick / 2f + 2.dp.toPx(), m.y - barLong / 2f + 2.dp.toPx()),
+                        size = Size(barThick - 4.dp.toPx(), barLong - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx())
+                    )
+                }
+                // Corner circles
+                c.forEachIndexed { idx, pt ->
+                    val r = if (idx == activeHandle) 13.dp.toPx() else 10.dp.toPx()
+                    drawCircle(color = accentColor, radius = r, center = pt)
+                    drawCircle(color = Color(0xFFE2E8F0), radius = r - 3.dp.toPx(), center = pt)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MagicEraserCanvas(
+    bitmap: Bitmap,
+    accentColor: Color,
+    liveStroke: MutableList<Pair<Float, Float>>,
+    onStrokeFinished: (List<Pair<Float, Float>>) -> Unit
+) {
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val boxW = with(density) { maxWidth.toPx() }
+        val boxH = with(density) { maxHeight.toPx() }
+        val scale = min(boxW / bitmap.width.toFloat(), boxH / bitmap.height.toFloat())
+        val drawW = bitmap.width * scale
+        val drawH = bitmap.height * scale
+        val left = (boxW - drawW) * 0.5f
+        val top = (boxH - drawH) * 0.5f
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Magic eraser",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(drawW, drawH, left, top) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                liveStroke.clear()
+                                liveStroke.add(
+                                    ((start.x - left) / drawW).coerceIn(0f, 1f) to
+                                        ((start.y - top) / drawH).coerceIn(0f, 1f)
+                                )
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                liveStroke.add(
+                                    ((change.position.x - left) / drawW).coerceIn(0f, 1f) to
+                                        ((change.position.y - top) / drawH).coerceIn(0f, 1f)
+                                )
+                            },
+                            onDragEnd = {
+                                onStrokeFinished(liveStroke.toList())
+                                liveStroke.clear()
+                            },
+                            onDragCancel = { liveStroke.clear() }
+                        )
+                    }
+            ) {
+                if (liveStroke.size >= 2) {
+                    val p = Path().apply {
+                        moveTo(left + liveStroke[0].first * drawW, top + liveStroke[0].second * drawH)
+                        for (i in 1 until liveStroke.size) {
+                            lineTo(left + liveStroke[i].first * drawW, top + liveStroke[i].second * drawH)
+                        }
+                    }
+                    drawPath(
+                        path = p,
+                        color = accentColor.copy(alpha = 0.5f),
+                        style = Stroke(width = (drawW * 0.042f).coerceAtLeast(18f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+            }
+            Text(
+                text = "Drag over marks to erase",
+                color = Color.White,
+                fontSize = 11.5.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
         }
     }
 }

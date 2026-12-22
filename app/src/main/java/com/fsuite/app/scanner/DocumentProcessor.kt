@@ -24,10 +24,11 @@ data class ScannedPage(
     val id: String = UUID.randomUUID().toString(),
     val rawFile: File,
     val quad: DocQuad,
-    val filter: ScanFilter = ScanFilter.MAGIC_COLOR,
+    val filter: ScanFilter = ScanFilter.ORIGINAL,
     val rotationSteps: Int = 0, // multiples of 90 deg
     val brightness: Float = 0f, // -0.5..0.5
-    val contrast: Float = 0f    // -0.5..0.5
+    val contrast: Float = 0f,   // -0.5..0.5
+    val eraseStrokes: List<List<Pair<Float, Float>>> = emptyList() // Magic Eraser brush strokes in normalized [0..1]
 )
 
 object DocumentProcessor {
@@ -130,12 +131,61 @@ object DocumentProcessor {
         val filtered = applyFilter(rotated, page.filter)
         if (filtered !== rotated) rotated.recycle()
 
-        return if (page.brightness != 0f || page.contrast != 0f) {
+        val toned = if (page.brightness != 0f || page.contrast != 0f) {
             applyBrightnessContrast(filtered, page.brightness, page.contrast).also {
                 if (it !== filtered) filtered.recycle()
             }
         } else {
             filtered
+        }
+
+        if (page.eraseStrokes.isNotEmpty()) {
+            applyEraseStrokes(toned, page.eraseStrokes)
+        }
+        return toned
+    }
+
+    private fun applyEraseStrokes(bitmap: Bitmap, strokes: List<List<Pair<Float, Float>>>) {
+        val mutable = if (bitmap.isMutable) bitmap else return
+        val canvas = Canvas(mutable)
+        val w = mutable.width.toFloat()
+        val h = mutable.height.toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (w * 0.042f).coerceAtLeast(18f)
+        }
+        // Sample clean paper color from near-bright pixels to blend naturally
+        val paperColor = samplePaperColor(mutable)
+        paint.color = paperColor
+        strokes.forEach { pts ->
+            if (pts.size < 2) return@forEach
+            val p = android.graphics.Path().apply {
+                moveTo(pts[0].first * w, pts[0].second * h)
+                for (i in 1 until pts.size) lineTo(pts[i].first * w, pts[i].second * h)
+            }
+            canvas.drawPath(p, paint)
+        }
+    }
+
+    private fun samplePaperColor(bitmap: Bitmap): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        val samples = mutableListOf<Int>()
+        for (y in h / 8 until h * 7 / 8 step max(1, h / 10)) {
+            for (x in w / 8 until w * 7 / 8 step max(1, w / 10)) {
+                val c = bitmap.getPixel(x, y)
+                val lum = ((c shr 16) and 0xFF) * 30 + ((c shr 8) and 0xFF) * 59 + (c and 0xFF) * 11
+                if (lum > 15000) samples.add(c)
+            }
+        }
+        return if (samples.isNotEmpty()) {
+            samples.sortedBy { c ->
+                ((c shr 16) and 0xFF) + ((c shr 8) and 0xFF) + (c and 0xFF)
+            }[samples.size * 7 / 10]
+        } else {
+            Color.rgb(245, 245, 245)
         }
     }
 

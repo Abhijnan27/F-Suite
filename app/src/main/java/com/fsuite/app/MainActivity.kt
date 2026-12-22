@@ -154,6 +154,7 @@ class MainActivity : ComponentActivity() {
 
             // Multi-page scan session
             val scanPages = remember { mutableStateListOf<ScannedPage>() }
+            var retakePageIndex by remember { mutableIntStateOf(-1) }
             var isSavingPdf by remember { mutableStateOf(false) }
             var saveProgressText by remember { mutableStateOf("") }
             var saveProgressFraction by remember { mutableFloatStateOf(0f) }
@@ -363,34 +364,9 @@ class MainActivity : ComponentActivity() {
             }
 
             fun startScanner() {
-                val activity = context as? Activity
-                if (activity == null) {
-                    startCameraXFallback()
-                    return
-                }
-                try {
-                    val mode = when (settings.scanLook) {
-                        ScanLook.NATURAL -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
-                        ScanLook.ENHANCED -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
-                    }
-                    val options = GmsDocumentScannerOptions.Builder()
-                        .setGalleryImportAllowed(true)
-                        .setPageLimit(50)
-                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-                        .setScannerMode(mode)
-                        .build()
-                    val scanner = GmsDocumentScanning.getClient(options)
-                    scanner.getStartScanIntent(activity)
-                        .addOnSuccessListener { intentSender ->
-                            mlKitScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                        }
-                        .addOnFailureListener {
-                            // Seamless fallback to our tuned CameraX scanner if Play Services ML Kit isn't ready
-                            startCameraXFallback()
-                        }
-                } catch (_: Exception) {
-                    startCameraXFallback()
-                }
+                // Launch F-Suite's custom auto-scan camera directly — 100% BrandVolt theme,
+                // single auto-capture mode, zero Google blue UI, zero hardcoded ML Kit labels!
+                startCameraXFallback()
             }
 
             val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -566,9 +542,21 @@ class MainActivity : ComponentActivity() {
                                 settings = settings,
                                 pages = scanPages,
                                 tempDir = docRepo.tempScansDir,
-                                onPageCaptured = { page -> scanPages.add(page) },
-                                onReviewPages = { activeScreen = ActiveScreen.ScanReview },
+                                onPageCaptured = { page ->
+                                    if (retakePageIndex in scanPages.indices) {
+                                        scanPages[retakePageIndex] = page
+                                        retakePageIndex = -1
+                                        activeScreen = ActiveScreen.ScanReview
+                                    } else {
+                                        scanPages.add(page)
+                                    }
+                                },
+                                onReviewPages = {
+                                    retakePageIndex = -1
+                                    activeScreen = ActiveScreen.ScanReview
+                                },
                                 onClose = {
+                                    retakePageIndex = -1
                                     activeScreen = if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
                                 }
                             )
@@ -592,9 +580,17 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onDiscardAll = {
                                     scanPages.clear()
+                                    retakePageIndex = -1
                                     activeScreen = ActiveScreen.Tabs
                                 },
-                                onKeepScanning = { startScanner() },
+                                onKeepScanning = {
+                                    retakePageIndex = -1
+                                    startScanner()
+                                },
+                                onRetakePage = { idx ->
+                                    retakePageIndex = idx
+                                    startScanner()
+                                },
                                 onSavePdf = { baseName, pageSize ->
                                     if (scanPages.isEmpty() || isSavingPdf) return@ScanReviewScreen
                                     isSavingPdf = true

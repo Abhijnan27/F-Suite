@@ -93,6 +93,7 @@ import com.fsuite.app.scanner.ScannerCameraController
 import com.fsuite.app.scanner.ScannerHardwareInfo
 import com.fsuite.app.ui.theme.BrandVolt
 import com.fsuite.app.ui.theme.BrandVoltDarkText
+import com.fsuite.app.ui.theme.BrandVoltSubtle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -392,14 +393,14 @@ fun ScannerScreen(
                     lineTo(p4.x, p4.y)
                     close()
                 }
-                drawPath(poly, BrandVolt.copy(alpha = 0.08f + animatedProgress * 0.14f))
+                drawPath(poly, BrandVoltSubtle.copy(alpha = 0.08f + animatedProgress * 0.12f))
                 drawPath(
                     path = poly,
-                    color = BrandVolt,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    color = BrandVoltSubtle,
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 listOf(p1, p2, p3, p4).forEach { corner ->
-                    drawCircle(BrandVolt, radius = 6.dp.toPx(), center = corner)
+                    drawCircle(BrandVoltSubtle, radius = 6.dp.toPx(), center = corner)
                     drawCircle(Color.Black, radius = 2.5.dp.toPx(), center = corner)
                 }
             }
@@ -456,34 +457,7 @@ fun ScannerScreen(
                     Icon(Icons.Outlined.FlashlightOn, "Torch", tint = if (torchOn) BrandVolt else Color.White)
                 }
                 IconButton(onClick = { showGrid = !showGrid }) {
-                    Icon(Icons.Outlined.GridOn, "Grid", tint = if (showGrid) BrandVolt else Color.White)
-                }
-                // Auto-scan toggle pill
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (autoScan) BrandVolt else Color.White.copy(alpha = 0.16f))
-                        .clickable {
-                            autoScan = !autoScan
-                            stabilityProgress = 0f
-                            stableSinceMs = 0L
-                        }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (autoScan) BrandVoltDarkText else Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (autoScan) "AUTO" else "MANUAL",
-                        color = if (autoScan) BrandVoltDarkText else Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Icon(Icons.Outlined.GridOn, "Grid", tint = if (showGrid) BrandVoltSubtle else Color.White)
                 }
             }
         }
@@ -608,7 +582,7 @@ fun ScannerScreen(
                         modifier = Modifier
                             .size(62.dp)
                             .clip(CircleShape)
-                            .background(if (smoothedQuad != null && autoScan) BrandVolt else Color.White)
+                            .background(BrandVoltSubtle)
                     )
                 }
 
