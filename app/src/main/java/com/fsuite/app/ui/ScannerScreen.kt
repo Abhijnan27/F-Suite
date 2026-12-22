@@ -276,7 +276,7 @@ fun ScannerScreen(
             factory = { ctx ->
                 PreviewView(ctx).apply {
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                    scaleType = PreviewView.ScaleType.FIT_CENTER
                     previewViewRef = this
                     setOnTouchListener { v, event ->
                         if (event.action == MotionEvent.ACTION_UP) {
@@ -361,17 +361,17 @@ fun ScannerScreen(
             }
 
             smoothedQuad?.let { q ->
-                // Map normalized sourceAspect (e.g. 4:3) coordinates accurately to FILL_CENTER canvas space
+                // Map normalized sourceAspect (4:3) coordinates accurately to FIT_CENTER canvas space
                 val viewAspect = w / h.coerceAtLeast(1f)
                 val srcAspect = q.sourceAspect.coerceAtLeast(0.1f)
                 val drawW: Float
                 val drawH: Float
                 if (srcAspect > viewAspect) {
-                    drawH = h
-                    drawW = h * srcAspect
-                } else {
                     drawW = w
                     drawH = w / srcAspect
+                } else {
+                    drawH = h
+                    drawW = h * srcAspect
                 }
                 val offsetX = (w - drawW) * 0.5f
                 val offsetY = (h - drawH) * 0.5f
@@ -430,46 +430,38 @@ fun ScannerScreen(
             )
         }
 
-        // Top controls bar
+        // Clean minimal top controls bar (Flash & Torch only — X and Grid removed)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.42f))
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.End
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Outlined.Close, "Close scanner", tint = Color.White)
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = { flashMode = controller.toggleFlash() }) {
                     val icon = when (flashMode) {
                         ImageCapture.FLASH_MODE_AUTO -> Icons.Outlined.FlashAuto
                         ImageCapture.FLASH_MODE_ON -> Icons.Outlined.FlashOn
                         else -> Icons.Outlined.FlashOff
                     }
-                    Icon(icon, "Flash", tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else BrandVolt)
+                    Icon(icon, "Flash", tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else BrandVoltSubtle)
                 }
                 IconButton(onClick = { torchOn = controller.toggleTorch() }) {
-                    Icon(Icons.Outlined.FlashlightOn, "Torch", tint = if (torchOn) BrandVolt else Color.White)
-                }
-                IconButton(onClick = { showGrid = !showGrid }) {
-                    Icon(Icons.Outlined.GridOn, "Grid", tint = if (showGrid) BrandVoltSubtle else Color.White)
+                    Icon(Icons.Outlined.FlashlightOn, "Torch", tint = if (torchOn) BrandVoltSubtle else Color.White)
                 }
             }
         }
 
-        // Live status + hardware badge pill
+        // Live status pill only (HQ ISP / hardware label removed)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 64.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
@@ -477,28 +469,18 @@ fun ScannerScreen(
                     .background(Color.Black.copy(alpha = 0.58f))
                     .border(
                         1.dp,
-                        if (smoothedQuad != null) BrandVolt.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
+                        if (smoothedQuad != null) BrandVoltSubtle.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
                         RoundedCornerShape(999.dp)
                     )
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = statusText,
-                    color = if (smoothedQuad != null) BrandVolt else Color.White,
+                    color = if (smoothedQuad != null) BrandVoltSubtle else Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
-            Text(
-                text = buildString {
-                    append(hwInfo.modeLabel)
-                    if (hwInfo.supportsOis) append("  •  OIS")
-                    if (currentZoom > 1.05f) append("  •  %.1fx".format(currentZoom))
-                },
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium
-            )
         }
 
         // Bottom dock: scan mode strip + gallery / shutter / review batch button

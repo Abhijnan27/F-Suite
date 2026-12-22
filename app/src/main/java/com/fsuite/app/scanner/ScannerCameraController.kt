@@ -432,7 +432,9 @@ class ScannerCameraController(private val context: Context) {
             val zoomState = boundCamera.cameraInfo.zoomState.value
             val minZ = zoomState?.minZoomRatio ?: 1f
             val maxZ = zoomState?.maxZoomRatio ?: 4f
-            onZoomBoundsReady(minZ, maxZ, (zoomState?.zoomRatio ?: 1f).coerceIn(minZ, maxZ))
+            val initialZoom = 1.0f.coerceIn(minZ, maxZ)
+            boundCamera.cameraControl.setZoomRatio(initialZoom)
+            onZoomBoundsReady(minZ, maxZ, initialZoom)
 
             onHardwareReady(
                 ScannerHardwareInfo(
