@@ -591,7 +591,7 @@ class MainActivity : ComponentActivity() {
                                     retakePageIndex = idx
                                     startScanner()
                                 },
-                                onSavePdf = { baseName, pageSize ->
+                                onSavePdf = { baseName, pageSize, destTreeUri ->
                                     if (scanPages.isEmpty() || isSavingPdf) return@ScanReviewScreen
                                     isSavingPdf = true
                                     saveProgressFraction = 0.05f
@@ -615,8 +615,37 @@ class MainActivity : ComponentActivity() {
                                                 saveProgressFraction = cur.toFloat() / total.coerceAtLeast(1)
                                             }
                                             val savedDoc = docRepo.registerSavedScan(outFile, snapshot.size)
+
+                                            var savedNotice = "Saved to Documents/F-Suite/${outFile.name}"
+                                            if (destTreeUri != null) {
+                                                val copied = withContext(Dispatchers.IO) {
+                                                    try {
+                                                        val docId = android.provider.DocumentsContract.getTreeDocumentId(destTreeUri)
+                                                        val parentDocUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(destTreeUri, docId)
+                                                        val targetUri = android.provider.DocumentsContract.createDocument(
+                                                            context.contentResolver,
+                                                            parentDocUri,
+                                                            "application/pdf",
+                                                            outFile.name
+                                                        ) ?: return@withContext false
+                                                        context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                                                            outFile.inputStream().use { input -> input.copyTo(out) }
+                                                        }
+                                                        true
+                                                    } catch (_: Exception) {
+                                                        false
+                                                    }
+                                                }
+                                                if (copied) {
+                                                    val folderLabel = Uri.decode(destTreeUri.lastPathSegment ?: "")
+                                                        .substringAfter(':')
+                                                        .ifBlank { "selected folder" }
+                                                    savedNotice = "Saved to $folderLabel/${outFile.name}"
+                                                }
+                                            }
+
                                             scanPages.clear()
-                                            Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, savedNotice, Toast.LENGTH_SHORT).show()
                                             openDoc(savedDoc)
                                         } catch (e: Exception) {
                                             Toast.makeText(context, "Failed to save PDF: ${e.message}", Toast.LENGTH_LONG).show()

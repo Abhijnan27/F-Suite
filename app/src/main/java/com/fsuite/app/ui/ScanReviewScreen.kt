@@ -1,7 +1,12 @@
 package com.fsuite.app.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PointF
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -121,12 +126,35 @@ fun ScanReviewScreen(
     onDiscardAll: () -> Unit,
     onKeepScanning: () -> Unit,
     onRetakePage: (Int) -> Unit,
-    onSavePdf: (fileName: String, pageSize: PdfPageSize) -> Unit,
+    onSavePdf: (fileName: String, pageSize: PdfPageSize, destinationTreeUri: Uri?) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val accent = BrandVoltSubtle
+
+    var customDestUri by remember { mutableStateOf<Uri?>(null) }
+    var customDestLabel by remember { mutableStateOf("Documents/F-Suite") }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            customDestUri = treeUri
+            val rawPath = Uri.decode(treeUri.lastPathSegment ?: "")
+                .substringAfter(':')
+                .ifBlank { "Selected folder" }
+            customDestLabel = rawPath
+        }
+    }
 
     var currentIdx by remember { mutableIntStateOf(pages.lastIndex.coerceAtLeast(0)) }
     val safeIdx = currentIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
@@ -488,15 +516,17 @@ fun ScanReviewScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(colors.surfaceVariant)
+                            .clickable { folderPickerLauncher.launch(customDestUri) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Outlined.Folder, null, tint = Color(0xFF4D7C0F), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(9.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Destination", color = ext.subtleValueText, fontSize = 10.5.sp)
-                            Text("Documents/F-Suite", color = colors.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text(customDestLabel, color = colors.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                         }
+                        Icon(Icons.Outlined.ChevronRight, "Choose folder", tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
                     }
                     Text("Page size", color = ext.subtleValueText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -528,7 +558,7 @@ fun ScanReviewScreen(
                 Button(
                     onClick = {
                         showSaveDialog = false
-                        onSavePdf(draftFileName.trim().ifBlank { "F-Suite_Scan" }, selectedPageSize)
+                        onSavePdf(draftFileName.trim().ifBlank { "F-Suite_Scan" }, selectedPageSize, customDestUri)
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = BrandVoltDarkText)
