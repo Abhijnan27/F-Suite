@@ -235,41 +235,40 @@ fun HomeScreen(
                 },
             contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp)
         ) {
-            // Compact 4×2 Major Tools grid — 8 essential tools right on Home
+            // Compact 4×2 Major Tools grid — zero clipping, generous breathing room, tight footprint
             item {
-                Spacer(Modifier.height(2.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Create PDF",
                             accent = WordAccent,
                             icon = Icons.Outlined.PhotoLibrary,
                             modifier = Modifier.weight(1f),
                             onClick = onPhotosToPdf
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Merge PDF",
                             accent = SlidesAccent,
                             icon = Icons.Outlined.MergeType,
                             modifier = Modifier.weight(1f),
                             onClick = onMergePdfs
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Compress",
                             accent = ExcelAccent,
                             icon = Icons.Outlined.Compress,
                             modifier = Modifier.weight(1f),
                             onClick = { onCompressPdf(null) }
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Edit PDF",
                             accent = PdfAccent,
                             icon = Icons.Outlined.Edit,
@@ -279,30 +278,30 @@ fun HomeScreen(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Word to PDF",
                             accent = WordAccent,
                             icon = Icons.Outlined.Description,
                             modifier = Modifier.weight(1f),
                             onClick = onWordToPdf
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "PPT to PDF",
                             accent = SlidesAccent,
                             icon = Icons.Outlined.Slideshow,
                             modifier = Modifier.weight(1f),
                             onClick = onPptToPdf
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Excel to PDF",
                             accent = ExcelAccent,
                             icon = Icons.Outlined.TableChart,
                             modifier = Modifier.weight(1f),
                             onClick = onExcelToPdf
                         )
-                        VerticalConvertTile(
+                        HomeMajorTile(
                             label = "Sign PDF",
                             accent = Color(0xFF6366F1),
                             icon = Icons.Outlined.Draw,
@@ -315,7 +314,7 @@ fun HomeScreen(
 
             // Segmented Created vs Recent switcher
             item {
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(12.dp))
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val pillFont = with(density) { 12.dp.toSp() }
                 Row(
@@ -840,9 +839,54 @@ private fun VerticalConvertTile(
         Text(
             text = label,
             color = colors.onSurface,
-            fontSize = with(density) { 11.dp.toSp() },
+            fontSize = with(density) { 10.5.dp.toSp() },
             fontWeight = FontWeight.SemiBold,
             letterSpacing = (-0.2).sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun HomeMajorTile(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(colors.surface)
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(accent.copy(alpha = 0.13f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = accent, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = with(density) { 9.5.dp.toSp() },
+            lineHeight = with(density) { 12.dp.toSp() },
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.25).sp,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             softWrap = false
         )
