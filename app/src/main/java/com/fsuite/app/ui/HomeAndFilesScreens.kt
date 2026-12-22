@@ -100,9 +100,14 @@ fun HomeScreen(
     val ext = LocalExtendedColors.current
     var selectedCategory by remember { mutableStateOf(DocCategory.ALL) }
 
-    val filtered = remember(documents, selectedCategory) {
-        if (selectedCategory == DocCategory.ALL) documents
-        else documents.filter { it.category == selectedCategory }
+    val createdDocs = remember(documents) { documents.filter { it.isInternalScan } }
+    val recentDocs = remember(documents) { documents.filter { !it.isInternalScan } }
+    var activeSection by remember { mutableStateOf(0) } // 0 = Created, 1 = Recent
+
+    val activeList = remember(createdDocs, recentDocs, activeSection, selectedCategory) {
+        if (activeSection == 0) createdDocs
+        else if (selectedCategory == DocCategory.ALL) recentDocs
+        else recentDocs.filter { it.category == selectedCategory }
     }
 
     Column(
@@ -183,69 +188,68 @@ fun HomeScreen(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
         ) {
-            // Crisp dark focal hero card — strong contrast on airy Light mode
+            // Ultra-compact sleek Scan banner (~78dp tall — leaves tons of space for files!)
             item {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(if (ext.isDark) Color(0xFF161B15) else Color(0xFF11151B))
                         .border(
                             width = 1.dp,
-                            color = if (ext.isDark) BrandVolt.copy(alpha = 0.28f) else Color.Transparent,
-                            shape = RoundedCornerShape(22.dp)
+                            color = if (ext.isDark) BrandVolt.copy(alpha = 0.25f) else Color.Transparent,
+                            shape = RoundedCornerShape(18.dp)
                         )
                         .clickable { onStartScan() }
-                        .padding(22.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Scan document",
+                            color = Color.White,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.25).sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "AI edge detection  •  Crisp PDF",
+                            color = Color(0xFFA1ACBD),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(BrandVolt),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Scan a document",
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Auto-detects page edges and saves a clean, sharp PDF.",
-                                color = Color(0xFFA1ACBD),
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
-                            )
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(BrandVolt),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DocumentScanner,
-                                contentDescription = "Scan document",
-                                tint = BrandVoltDarkText,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.DocumentScanner,
+                            contentDescription = "Scan document",
+                            tint = BrandVoltDarkText,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }
 
-            // Quick open file type tiles
+            // Compact quick-open file type row
             item {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     QuickTypeCard("PDF", PdfAccent, Icons.Outlined.PictureAsPdf, Modifier.weight(1f)) { onOpenAnyFile() }
                     QuickTypeCard("Excel", ExcelAccent, Icons.Outlined.TableChart, Modifier.weight(1f)) { onOpenAnyFile() }
@@ -254,175 +258,187 @@ fun HomeScreen(
                 }
             }
 
-            // Recent section header & filter chips
+            // Segmented Created vs Recent switcher
             item {
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "Recent",
-                        color = colors.onBackground,
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Created (${createdDocs.size})", "Recent (${recentDocs.size})").forEachIndexed { idx, label ->
+                            val selected = activeSection == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        when {
+                                            selected && ext.isDark -> BrandVolt
+                                            selected -> colors.surface
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .clickable { activeSection = idx }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = when {
+                                        selected && ext.isDark -> BrandVoltDarkText
+                                        selected -> colors.onSurface
+                                        else -> ext.subtleValueText
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                     if (documents.isNotEmpty()) {
                         Text(
                             text = "See all",
                             color = ext.accentInteractive,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable { onSeeAllFiles() }
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        listOf(
-                            DocCategory.ALL,
-                            DocCategory.PDF,
-                            DocCategory.EXCEL,
-                            DocCategory.WORD,
-                            DocCategory.SLIDES,
-                            DocCategory.TEXT,
-                            DocCategory.IMAGE,
-                            DocCategory.ARCHIVE
-                        )
-                    ) { cat ->
-                        val selected = cat == selectedCategory
+
+                // Category filter chips only when viewing Recent external files
+                if (activeSection == 1) {
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            listOf(
+                                DocCategory.ALL,
+                                DocCategory.PDF,
+                                DocCategory.EXCEL,
+                                DocCategory.WORD,
+                                DocCategory.SLIDES,
+                                DocCategory.TEXT,
+                                DocCategory.IMAGE,
+                                DocCategory.ARCHIVE
+                            )
+                        ) { cat ->
+                            val selected = cat == selectedCategory
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            selected && ext.isDark -> BrandVolt
+                                            selected -> Color(0xFF0F172A)
+                                            else -> colors.surface
+                                        }
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) Color.Transparent else ext.cardBorder,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { selectedCategory = cat }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = cat.label,
+                                    color = when {
+                                        selected && ext.isDark -> BrandVoltDarkText
+                                        selected -> Color.White
+                                        else -> colors.onSurface
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (activeList.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.surface)
+                            .border(1.dp, ext.cardBorder, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 22.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    when {
-                                        selected && ext.isDark -> BrandVolt
-                                        selected -> Color(0xFF0F172A)
-                                        else -> colors.surface
-                                    }
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) Color.Transparent else ext.cardBorder,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable { selectedCategory = cat }
-                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (activeSection == 0) Icons.Outlined.DocumentScanner else Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                tint = ext.subtleValueText,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (activeSection == 0) "No scans created yet"
+                            else if (selectedCategory == DocCategory.ALL) "No recent files yet"
+                            else "No ${selectedCategory.label} files yet",
+                            color = colors.onSurface,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (activeSection == 0) "Tap Scan to create a crisp, auto-cropped PDF."
+                            else "Open any PDF, Excel, Word, or file to keep it handy.",
+                            color = ext.subtleValueText,
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = if (activeSection == 0) onStartScan else onOpenAnyFile,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandVolt,
+                                contentColor = BrandVoltDarkText
+                            ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = cat.label,
-                                color = when {
-                                    selected && ext.isDark -> BrandVoltDarkText
-                                    selected -> Color.White
-                                    else -> colors.onSurface
-                                },
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                text = if (activeSection == 0) "Scan now" else "Open file",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-            }
-
-            if (filtered.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(colors.surface)
-                            .border(1.dp, ext.cardBorder, RoundedCornerShape(20.dp))
-                            .padding(horizontal = 22.dp, vertical = 26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOpen,
-                                contentDescription = null,
-                                tint = ext.subtleValueText,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = if (selectedCategory == DocCategory.ALL) "Your desk is clear"
-                            else "No ${selectedCategory.label} files yet",
-                            color = colors.onSurface,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Scan a page or open a file to see it here.",
-                            color = ext.subtleValueText,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = onStartScan,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrandVolt,
-                                    contentColor = BrandVoltDarkText
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "Scan now",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            Button(
-                                onClick = onOpenAnyFile,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.surfaceVariant,
-                                    contentColor = colors.onSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "Open file",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
             } else {
-                items(filtered.take(20), key = { it.id }) { doc ->
+                items(activeList.take(25), key = { it.id }) { doc ->
                     DocumentListRow(
                         doc = doc,
                         onClick = { onOpenDoc(doc) },

@@ -1,6 +1,7 @@
 package com.fsuite.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -11,7 +12,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -200,7 +208,40 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun startScanner() {
+            val mlKitScannerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+                    val pdfUri = scanResult?.pdf?.uri
+                    val pageCount = scanResult?.pdf?.pageCount ?: 1
+                    if (pdfUri != null) {
+                        scope.launch {
+                            try {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                var outFile = File(docRepo.scansDir, "Scan_$stamp.pdf")
+                                var n = 1
+                                while (outFile.exists()) {
+                                    outFile = File(docRepo.scansDir, "Scan_${stamp}_$n.pdf")
+                                    n++
+                                }
+                                withContext(Dispatchers.IO) {
+                                    context.contentResolver.openInputStream(pdfUri)?.use { input ->
+                                        outFile.outputStream().use { output -> input.copyTo(output) }
+                                    }
+                                }
+                                val savedDoc = docRepo.registerSavedScan(outFile, pageCount)
+                                Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
+                                openDoc(savedDoc)
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Could not save scan: ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            }
+
+            fun startCameraXFallback() {
                 val hasPerm = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
@@ -208,6 +249,33 @@ class MainActivity : ComponentActivity() {
                     activeScreen = ActiveScreen.Scanner
                 } else {
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
+
+            fun startScanner() {
+                val activity = context as? Activity
+                if (activity == null) {
+                    startCameraXFallback()
+                    return
+                }
+                try {
+                    val options = GmsDocumentScannerOptions.Builder()
+                        .setGalleryImportAllowed(true)
+                        .setPageLimit(50)
+                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                        .build()
+                    val scanner = GmsDocumentScanning.getClient(options)
+                    scanner.getStartScanIntent(activity)
+                        .addOnSuccessListener { intentSender ->
+                            mlKitScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        }
+                        .addOnFailureListener {
+                            // Seamless fallback to our tuned CameraX scanner if Play Services ML Kit isn't ready
+                            startCameraXFallback()
+                        }
+                } catch (_: Exception) {
+                    startCameraXFallback()
                 }
             }
 

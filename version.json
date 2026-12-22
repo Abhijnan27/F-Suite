@@ -1,7 +1,7 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2.1",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.2.1/F-Suite.apk",
-  "sizeBytes": 2771139,
-  "releaseNotes": "Reliable auto-update pop-up on every app open & resume (cache-busted live check, BOM-safe parser, and improved mobile timeouts)."
+  "versionCode": 5,
+  "versionName": "1.3.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.3.0/F-Suite.apk",
+  "sizeBytes": 3140043,
+  "releaseNotes": "Major v1.3.0 upgrade: Google ML Kit on-device AI Document Scanner (Adobe Scan-class auto edge/corner detection, shadow & stain removal, tiny sharp PDFs), independent per-page PDF zoom & double-tap zoom, compact Home scan banner, and separate Created vs Recent document lists."
 }

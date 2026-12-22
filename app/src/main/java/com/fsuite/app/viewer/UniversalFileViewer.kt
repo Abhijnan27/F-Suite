@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -261,6 +262,12 @@ fun UniversalFileViewerScreen(
     }
 }
 
+private data class PdfPageZoomState(
+    val scale: Float = 1f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f
+)
+
 @Composable
 private fun PdfDocumentViewer(file: File) {
     val colors = MaterialTheme.colorScheme
@@ -269,8 +276,7 @@ private fun PdfDocumentViewer(file: File) {
     var pageCount by remember { mutableIntStateOf(0) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var fd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
+    val pageZooms = remember { androidx.compose.runtime.mutableStateMapOf<Int, PdfPageZoomState>() }
     var errorText by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     var currentPageIdx by remember { mutableIntStateOf(0) }
@@ -305,38 +311,31 @@ private fun PdfDocumentViewer(file: File) {
     }
 
     val activeRenderer = renderer ?: return
+    val activeZoom = pageZooms[currentPageIdx] ?: PdfPageZoomState()
 
     Box(modifier = Modifier.fillMaxSize().background(if (ext.isDark) Color(0xFF07080B) else Color(0xFFE2E6EC))) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 3.5f)
-                        scale = nextScale
-                        if (nextScale > 1.01f) {
-                            offsetX = (offsetX + pan.x).coerceIn(-600f, 600f)
-                        } else {
-                            offsetX = 0f
-                        }
-                    }
-                }
+            modifier = Modifier.fillMaxSize()
         ) {
             items(count = pageCount, key = { it }) { index ->
+                val state = pageZooms[index] ?: PdfPageZoomState()
                 PdfPageCard(
                     renderer = activeRenderer,
                     pageIndex = index,
-                    scale = scale,
-                    offsetX = offsetX
+                    zoomState = state,
+                    onZoomChange = { next ->
+                        currentPageIdx = index
+                        pageZooms[index] = next
+                    }
                 )
             }
             item { Spacer(Modifier.height(64.dp)) }
         }
 
-        // Floating page pill
+        // Floating page indicator + reset for zoomed page
         if (pageCount > 0) {
             Surface(
                 modifier = Modifier
@@ -344,7 +343,7 @@ private fun PdfDocumentViewer(file: File) {
                     .navigationBarsPadding()
                     .padding(bottom = 14.dp),
                 shape = RoundedCornerShape(999.dp),
-                color = colors.surface.copy(alpha = 0.94f),
+                color = colors.surface.copy(alpha = 0.96f),
                 tonalElevation = 6.dp
             ) {
                 Row(
@@ -360,15 +359,14 @@ private fun PdfDocumentViewer(file: File) {
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (scale > 1.05f) {
+                    if (activeZoom.scale > 1.05f) {
                         Text(
-                            text = "${(scale * 100).toInt()}%  •  Reset",
-                            color = BrandVolt,
+                            text = "${(activeZoom.scale * 100).toInt()}%  •  Reset",
+                            color = ext.accentInteractive,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable {
-                                scale = 1f
-                                offsetX = 0f
+                                pageZooms[currentPageIdx] = PdfPageZoomState()
                             }
                         )
                     }
@@ -382,8 +380,8 @@ private fun PdfDocumentViewer(file: File) {
 private fun PdfPageCard(
     renderer: PdfRenderer,
     pageIndex: Int,
-    scale: Float,
-    offsetX: Float
+    zoomState: PdfPageZoomState,
+    onZoomChange: (PdfPageZoomState) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
     var aspect by remember(pageIndex) { mutableFloatStateOf(0.707f) }
@@ -395,8 +393,8 @@ private fun PdfPageCard(
                     val page = renderer.openPage(pageIndex)
                     page.use { p ->
                         val ratio = p.width.toFloat() / p.height.coerceAtLeast(1)
-                        val targetW = 1240
-                        val targetH = (targetW / ratio).toInt().coerceIn(200, 2200)
+                        val targetW = 1440
+                        val targetH = (targetW / ratio).toInt().coerceIn(200, 2600)
                         val b = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                         b.eraseColor(AndroidColor.WHITE)
                         p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -420,16 +418,43 @@ private fun PdfPageCard(
         }
     }
 
+    // Outer clipped frame keeps zoomed image strictly inside THIS page card — never overlaps neighbors!
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(aspect)
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
+            .pointerInput(pageIndex) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (zoomState.scale > 1.05f) {
+                            onZoomChange(PdfPageZoomState())
+                        } else {
+                            onZoomChange(PdfPageZoomState(scale = 2.2f))
+                        }
+                    }
+                )
+            }
+            .pointerInput(pageIndex) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    if (zoom != 1f || zoomState.scale > 1.02f) {
+                        val nextScale = (zoomState.scale * zoom).coerceIn(1f, 3.8f)
+                        if (nextScale <= 1.02f) {
+                            onZoomChange(PdfPageZoomState())
+                        } else {
+                            val maxX = (size.width * (nextScale - 1f)) * 0.5f
+                            val maxY = (size.height * (nextScale - 1f)) * 0.5f
+                            onZoomChange(
+                                PdfPageZoomState(
+                                    scale = nextScale,
+                                    offsetX = (zoomState.offsetX + pan.x).coerceIn(-maxX, maxX),
+                                    offsetY = (zoomState.offsetY + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            )
+                        }
+                    }
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -438,7 +463,14 @@ private fun PdfPageCard(
             Image(
                 bitmap = b.asImageBitmap(),
                 contentDescription = "PDF Page ${pageIndex + 1}",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomState.scale
+                        scaleY = zoomState.scale
+                        translationX = zoomState.offsetX
+                        translationY = zoomState.offsetY
+                    },
                 contentScale = ContentScale.Fit
             )
         } else {
