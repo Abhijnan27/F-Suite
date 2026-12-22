@@ -38,16 +38,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -133,6 +138,7 @@ class MainActivity : ComponentActivity() {
 
             // OTA Update state
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+            var dismissedVersionCode by remember { mutableIntStateOf(-1) }
             var isCheckingUpdate by remember { mutableStateOf(false) }
             var updateStatusMsg by remember { mutableStateOf<String?>(null) }
 
@@ -205,13 +211,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Load vault & silent OTA check on startup
-            LaunchedEffect(Unit) {
-                docRepo.refresh()
-                val update = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE)
-                if (update != null) {
-                    availableUpdate = update
+            // Load vault & check for updates on launch AND whenever returning to foreground
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        scope.launch {
+                            docRepo.refresh()
+                            val update = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE)
+                            if (update != null && update.versionCode != dismissedVersionCode) {
+                                availableUpdate = update
+                            }
+                        }
+                    }
                 }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
             // Handle external ACTION_VIEW file opens
@@ -412,7 +427,10 @@ class MainActivity : ComponentActivity() {
                     availableUpdate?.let { info ->
                         UpdateDialog(
                             updateInfo = info,
-                            onDismiss = { availableUpdate = null }
+                            onDismiss = {
+                                dismissedVersionCode = info.versionCode
+                                availableUpdate = null
+                            }
                         )
                     }
                 }

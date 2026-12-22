@@ -38,8 +38,8 @@ object AppUpdater {
     const val UPDATE_MANIFEST_URL =
         "https://raw.githubusercontent.com/$GITHUB_REPO/main/version.json"
 
-    private const val CONNECT_TIMEOUT_MS = 5_000
-    private const val READ_TIMEOUT_MS = 8_000
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 12_000
     private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
     private const val UPDATE_DIR_NAME = "updates"
@@ -67,8 +67,9 @@ object AppUpdater {
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
+                val freshUrl = "$UPDATE_MANIFEST_URL?t=${System.currentTimeMillis()}"
                 val conn = openConnectionWithRedirects(
-                    initialUrl = UPDATE_MANIFEST_URL,
+                    initialUrl = freshUrl,
                     connectTimeoutMs = CONNECT_TIMEOUT_MS,
                     readTimeoutMs = READ_TIMEOUT_MS
                 ) ?: return@withContext UpdateCheckResult.Error
@@ -77,6 +78,8 @@ object AppUpdater {
                     return@withContext UpdateCheckResult.Error
                 }
                 val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    .removePrefix("\uFEFF")
+                    .trim()
                 val json = JSONObject(body)
                 val versionCode = json.optInt("versionCode", 0)
                 val versionName = json.optString("versionName", "").trim()
