@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -134,6 +135,7 @@ fun DeletePdfPagesScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
+            .imePadding()
     ) {
         // Header
         Row(
@@ -373,6 +375,7 @@ fun WatermarkPdfScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
+            .imePadding()
     ) {
         Row(
             modifier = Modifier
@@ -431,15 +434,16 @@ fun WatermarkPdfScreen(
             }
         }
 
-        // Compact controls panel
+        val neutralInk = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A)
+
+        // Compact controls panel — text field sits right under preview so keyboard never hides it
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface)
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedTextField(
                 value = text,
@@ -447,11 +451,20 @@ fun WatermarkPdfScreen(
                 label = { Text("Watermark text", fontSize = with(density) { 12.dp.toSp() }) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                    focusedBorderColor = neutralInk,
+                    focusedLabelColor = neutralInk,
+                    cursorColor = neutralInk,
                     unfocusedBorderColor = ext.cardBorder
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(WatermarkPresets) { preset ->
@@ -546,9 +559,10 @@ fun WatermarkPdfScreen(
                     value = sizeScale,
                     onValueChange = { sizeScale = it },
                     valueRange = 0.55f..1.8f,
-                    colors = SliderDefaults.colors(thumbColor = Color(0xFF0F172A), activeTrackColor = BrandVolt),
+                    colors = SliderDefaults.colors(thumbColor = neutralInk, activeTrackColor = neutralInk),
                     modifier = Modifier.weight(1f).height(28.dp)
                 )
+            }
             }
         }
     }
@@ -603,11 +617,14 @@ fun ProtectPdfDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
                         IconButton(onClick = { showPw = !showPw }) {
-                            Icon(if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null)
+                            Icon(if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null, tint = ext.subtleValueText)
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A)
+                        focusedBorderColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        focusedLabelColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        cursorColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        unfocusedBorderColor = ext.cardBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -620,27 +637,27 @@ fun ProtectPdfDialog(
                     visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A)
+                        focusedBorderColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        focusedLabelColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        cursorColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        unfocusedBorderColor = ext.cardBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (mismatch) {
                     Text("Passwords don't match", color = PdfAccent, fontSize = with(density) { 11.dp.toSp() })
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { allowPrinting = !allowPrinting }
-                ) {
-                    Checkbox(checked = allowPrinting, onCheckedChange = { allowPrinting = it })
-                    Text("Allow printing", color = colors.onSurface, fontSize = with(density) { 12.5.dp.toSp() })
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { allowCopying = !allowCopying }
-                ) {
-                    Checkbox(checked = allowCopying, onCheckedChange = { allowCopying = it })
-                    Text("Allow copying text", color = colors.onSurface, fontSize = with(density) { 12.5.dp.toSp() })
-                }
+                Spacer(Modifier.height(2.dp))
+                CompactCheckboxRow(
+                    label = "Allow printing",
+                    checked = allowPrinting,
+                    onToggle = { allowPrinting = !allowPrinting }
+                )
+                CompactCheckboxRow(
+                    label = "Allow copying text",
+                    checked = allowCopying,
+                    onToggle = { allowCopying = !allowCopying }
+                )
             }
         },
         confirmButton = {
@@ -656,6 +673,58 @@ fun ProtectPdfDialog(
             }
         }
     )
+}
+
+@Composable
+private fun CompactCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = LocalDensity.current
+    val boxFill = if (checked) {
+        if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A)
+    } else Color.Transparent
+    val tickColor = if (ext.isDark) Color(0xFF0A0C10) else Color.White
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(boxFill)
+                .border(
+                    width = 1.5.dp,
+                    color = if (checked) boxFill else ext.subtleValueText,
+                    shape = RoundedCornerShape(5.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = tickColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = with(density) { 13.dp.toSp() },
+            fontWeight = FontWeight.Normal
+        )
+    }
 }
 
 @Composable
@@ -703,11 +772,14 @@ fun UnlockPdfDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
                         IconButton(onClick = { showPw = !showPw }) {
-                            Icon(if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null)
+                            Icon(if (showPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null, tint = ext.subtleValueText)
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A)
+                        focusedBorderColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        focusedLabelColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        cursorColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                        unfocusedBorderColor = ext.cardBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )

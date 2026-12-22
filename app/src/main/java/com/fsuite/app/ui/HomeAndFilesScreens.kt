@@ -1285,6 +1285,7 @@ fun SettingsScreen(
 
     var showEmailDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
     var emailDraft by remember(settings.backupEmail) { mutableStateOf(settings.backupEmail) }
     var activePolicyDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     val ctx = LocalContext.current
@@ -1406,6 +1407,18 @@ fun SettingsScreen(
             }
 
             item {
+                SectionTitle("Backup")
+                SettingsCard {
+                    SettingsToggleRow(
+                        title = "Auto-backup to Drive",
+                        checked = settings.driveBackupEnabled
+                    ) { enabled ->
+                        onUpdateSettings { it.copy(driveBackupEnabled = enabled) }
+                    }
+                }
+            }
+
+            item {
                 SectionTitle("Appearance")
                 SettingsCard {
                     SettingsToggleRow(
@@ -1511,8 +1524,31 @@ fun SettingsScreen(
                 }
             }
 
+            if (settings.backupEmail.isNotBlank()) {
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    SettingsCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showLogoutDialog = true }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "Log out",
+                                color = PdfAccent,
+                                fontSize = rowTextSize,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(22.dp))
                 Text(
                     text = "Built by Abhijnan Baidya",
                     color = ext.subtleValueText.copy(alpha = 0.72f),
@@ -1523,6 +1559,42 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    "Log out?",
+                    color = colors.onSurface,
+                    fontSize = with(density) { 16.dp.toSp() },
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "Log out of ${settings.backupEmail}?",
+                    color = ext.subtleValueText,
+                    fontSize = with(density) { 13.dp.toSp() }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutDialog = false
+                        onUpdateSettings { it.copy(backupEmail = "", driveBackupEnabled = false) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PdfAccent, contentColor = Color.White)
+                ) { Text("Log out", fontWeight = FontWeight.SemiBold, fontSize = with(density) { 13.dp.toSp() }) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium, fontSize = with(density) { 13.dp.toSp() })
+                }
+            }
+        )
     }
 
     if (showClearCacheDialog) {
@@ -1586,29 +1658,23 @@ fun SettingsScreen(
                         placeholder = { Text("name@gmail.com", fontSize = rowTextSize) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                            focusedBorderColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                            focusedLabelColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
+                            cursorColor = if (ext.isDark) Color(0xFFECEEF2) else Color(0xFF0F172A),
                             unfocusedBorderColor = ext.cardBorder
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(onClick = {
-                            showEmailDialog = false
-                            launchGmailSignIn()
-                        }) {
-                            Text("Choose Google account", color = ext.accentInteractive, fontSize = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.SemiBold)
-                        }
-                        if (settings.backupEmail.isNotBlank()) {
-                            TextButton(onClick = {
-                                onUpdateSettings { it.copy(backupEmail = "") }
-                                showEmailDialog = false
-                            }) {
-                                Text("Sign out", color = PdfAccent, fontSize = with(density) { 12.dp.toSp() }, fontWeight = FontWeight.Medium)
-                            }
-                        }
+                    TextButton(onClick = {
+                        showEmailDialog = false
+                        launchGmailSignIn()
+                    }) {
+                        Text(
+                            "Choose Google account",
+                            color = colors.onSurface,
+                            fontSize = with(density) { 12.dp.toSp() },
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             },

@@ -48,12 +48,13 @@ data class TextAnnotation(
 )
 
 data class SignatureAnnotation(
-    val strokes: List<List<Pair<Float, Float>>>, // normalized [0..1] inside box
+    val strokes: List<List<Pair<Float, Float>>> = emptyList(), // normalized [0..1] inside box
     val xFrac: Float,
     val yFrac: Float,
     val widthFrac: Float = 0.34f,
     val heightFrac: Float = 0.12f,
-    val colorArgb: Int = Color.rgb(15, 23, 42)
+    val colorArgb: Int = Color.rgb(15, 23, 42),
+    val imageFilePath: String? = null // optional uploaded signature PNG (transparent bg)
 )
 
 data class PageAnnotations(
@@ -347,6 +348,23 @@ object PdfTools {
         }
 
         ann.signatures.forEach { sig ->
+            val imgPath = sig.imageFilePath
+            if (!imgPath.isNullOrBlank()) {
+                try {
+                    val bmp = android.graphics.BitmapFactory.decodeFile(imgPath)
+                    if (bmp != null) {
+                        val dst = RectF(
+                            sig.xFrac * w,
+                            sig.yFrac * h,
+                            (sig.xFrac + sig.widthFrac) * w,
+                            (sig.yFrac + sig.heightFrac) * h
+                        )
+                        canvas.drawBitmap(bmp, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        bmp.recycle()
+                        return@forEach
+                    }
+                } catch (_: Exception) {}
+            }
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = sig.colorArgb
                 style = Paint.Style.STROKE

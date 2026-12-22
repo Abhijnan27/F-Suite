@@ -105,6 +105,8 @@ import androidx.core.view.WindowCompat
 import com.fsuite.app.data.AppThemeMode
 import com.fsuite.app.data.AppSettingsRepository
 import com.fsuite.app.data.DocumentRepository
+import com.fsuite.app.data.DriveBackupResult
+import com.fsuite.app.data.GoogleDriveBackup
 import com.fsuite.app.data.PdfPageSize
 import com.fsuite.app.data.ScanLook
 import com.fsuite.app.model.DocItem
@@ -258,6 +260,33 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) openUri(uri)
+            }
+
+            // Pending scan file waiting for first-time Google Drive OAuth consent
+            var pendingDriveBackupFile by remember { mutableStateOf<File?>(null) }
+
+            val driveConsentLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                val fileToUpload = pendingDriveBackupFile
+                pendingDriveBackupFile = null
+                if (result.resultCode == Activity.RESULT_OK && fileToUpload != null && settings.backupEmail.isNotBlank()) {
+                    scope.launch(Dispatchers.IO) {
+                        when (val res = GoogleDriveBackup.backupPdfForAccount(context, settings.backupEmail, fileToUpload)) {
+                            is DriveBackupResult.Uploaded -> {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Backed up to Drive/${GoogleDriveBackup.FOLDER_NAME}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            DriveBackupResult.InsufficientSpace -> {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Drive backup skipped: not enough space", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
             }
 
             // Photos -> PDF multi-select launcher
@@ -1166,6 +1195,37 @@ class MainActivity : ComponentActivity() {
                                             scanPages.clear()
                                             docRepo.clearScanTempFiles()
                                             Toast.makeText(context, savedNotice, Toast.LENGTH_SHORT).show()
+                                            // Auto-backup ONLY newly scanned PDFs when Drive backup is enabled
+                                            if (settings.driveBackupEnabled && settings.backupEmail.isNotBlank()) {
+                                                val pdfToBackup = outFile
+                                                val accountEmail = settings.backupEmail
+                                                scope.launch(Dispatchers.IO) {
+                                                    when (val res = GoogleDriveBackup.backupPdfForAccount(context, accountEmail, pdfToBackup)) {
+                                                        is DriveBackupResult.Uploaded -> {
+                                                            withContext(Dispatchers.Main) {
+                                                                Toast.makeText(context, "Backed up to Drive/${GoogleDriveBackup.FOLDER_NAME}", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                        DriveBackupResult.InsufficientSpace -> {
+                                                            withContext(Dispatchers.Main) {
+                                                                Toast.makeText(context, "Drive backup skipped: not enough space", Toast.LENGTH_LONG).show()
+                                                            }
+                                                        }
+                                                        is DriveBackupResult.ConsentRequired -> {
+                                                            withContext(Dispatchers.Main) {
+                                                                pendingDriveBackupFile = pdfToBackup
+                                                                try {
+                                                                    driveConsentLauncher.launch(res.recoveryIntent)
+                                                                } catch (_: Exception) {
+                                                                    pendingDriveBackupFile = null
+                                                                }
+                                                            }
+                                                        }
+                                                        DriveBackupResult.AuthRequired -> Unit
+                                                        is DriveBackupResult.Error -> Unit
+                                                    }
+                                                }
+                                            }
                                             openDoc(savedDoc)
                                         } catch (e: Exception) {
                                             Toast.makeText(context, "Failed to save PDF: ${e.message}", Toast.LENGTH_LONG).show()

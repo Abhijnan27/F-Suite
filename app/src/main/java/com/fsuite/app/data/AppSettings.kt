@@ -63,7 +63,8 @@ data class FSuiteSettings(
     val oisEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
     val showGridOverlay: Boolean = false,
-    val backupEmail: String = ""
+    val backupEmail: String = "",
+    val driveBackupEnabled: Boolean = true
 )
 
 class AppSettingsRepository(context: Context) {
@@ -85,7 +86,8 @@ class AppSettingsRepository(context: Context) {
         oisEnabled = prefs.getBoolean("ois_enabled", true),
         hapticFeedback = prefs.getBoolean("haptic_feedback", true),
         showGridOverlay = prefs.getBoolean("show_grid", false),
-        backupEmail = prefs.getString("backup_email", "") ?: ""
+        backupEmail = prefs.getString("backup_email", "") ?: "",
+        driveBackupEnabled = prefs.getBoolean("drive_backup_enabled_v2", true)
     )
 
     fun update(transform: (FSuiteSettings) -> FSuiteSettings) {
@@ -104,6 +106,7 @@ class AppSettingsRepository(context: Context) {
             .putBoolean("haptic_feedback", next.hapticFeedback)
             .putBoolean("show_grid", next.showGridOverlay)
             .putString("backup_email", next.backupEmail.trim())
+            .putBoolean("drive_backup_enabled_v2", next.driveBackupEnabled)
             .apply()
     }
 

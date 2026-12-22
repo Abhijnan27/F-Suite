@@ -12,8 +12,8 @@ android {
         applicationId = "com.fsuite.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "2.9.2"
+        versionCode = 28
+        versionName = "2.9.3"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -88,6 +88,9 @@ dependencies {
 
     // Google ML Kit AI Document Scanner (free, on-device, Adobe Scan-class corner detection)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
+
+    // Google Play Services Auth (for user-scoped Google Drive OAuth 2.0 backup)
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
