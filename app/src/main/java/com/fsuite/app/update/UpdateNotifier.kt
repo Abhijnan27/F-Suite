@@ -80,8 +80,8 @@ object UpdateNotifier {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("New update is available")
-            .setContentText("F-Suite v${info.versionName} is ready to install.")
+            .setContentTitle("New update available")
+            .setContentText("Update now.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentPi)

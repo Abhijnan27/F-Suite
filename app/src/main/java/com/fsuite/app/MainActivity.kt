@@ -935,10 +935,10 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Brief sleek launch splash showing F-Suite logo & "By Abhijnan"
+                    // Brief sleek launch splash showing F-Suite logo & "By Abhijnan" for 1 full second
                     var showSplash by remember { mutableStateOf(true) }
                     LaunchedEffect(Unit) {
-                        kotlinx.coroutines.delay(750)
+                        kotlinx.coroutines.delay(1000L)
                         showSplash = false
                     }
                     androidx.compose.animation.AnimatedVisibility(
@@ -954,27 +954,27 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
-                                    .size(86.dp)
-                                    .clip(RoundedCornerShape(24.dp))
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(26.dp))
                                     .background(Color(0xFF0D1015)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 androidx.compose.foundation.Image(
                                     painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_foreground),
                                     contentDescription = "F-Suite",
-                                    modifier = Modifier.size(82.dp)
+                                    modifier = Modifier.size(88.dp)
                                 )
                             }
                             Text(
                                 text = "By Abhijnan",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.4.sp,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.3.sp,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 32.dp)
+                                    .padding(bottom = 84.dp)
                             )
                         }
                     }
