@@ -690,6 +690,9 @@ class MainActivity : ComponentActivity() {
                                         scanPages.add(page)
                                         activeScreen = ActiveScreen.ScanReview
                                     }
+                                },
+                                onEditPdf = { pdfDoc, pdfFile ->
+                                    activeScreen = ActiveScreen.PdfEditor(pdfDoc, pdfFile)
                                 }
                             )
                         }

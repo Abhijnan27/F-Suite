@@ -18,6 +18,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -122,7 +127,8 @@ fun UniversalFileViewerScreen(
     errorMessage: String?,
     onBack: () -> Unit,
     onShare: (DocItem, File?) -> Unit,
-    onConvertImageToPdf: (File) -> Unit
+    onConvertImageToPdf: (File) -> Unit,
+    onEditPdf: (DocItem, File) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -252,7 +258,10 @@ fun UniversalFileViewerScreen(
                         }
                     }
                 }
-                doc.category == DocCategory.PDF -> PdfDocumentViewer(cachedFile)
+                doc.category == DocCategory.PDF -> PdfDocumentViewer(
+                    file = cachedFile,
+                    onEditClick = { onEditPdf(doc, cachedFile) }
+                )
                 doc.category == DocCategory.EXCEL -> ExcelSpreadsheetViewer(cachedFile, doc.extension)
                 doc.category == DocCategory.WORD -> WordDocumentViewer(cachedFile, doc.extension)
                 doc.category == DocCategory.SLIDES -> SlidesPresentationViewer(cachedFile, doc.extension)
@@ -273,7 +282,10 @@ private data class PdfPageZoomState(
 )
 
 @Composable
-private fun PdfDocumentViewer(file: File) {
+private fun PdfDocumentViewer(
+    file: File,
+    onEditClick: () -> Unit = {}
+) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
 
@@ -281,10 +293,15 @@ private fun PdfDocumentViewer(file: File) {
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var fd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
-    var isSinglePageMode by remember { mutableStateOf(true) }
+    var isSinglePageMode by remember { mutableStateOf(false) } // Default: Scroll view!
     var currentPageIdx by remember { mutableIntStateOf(0) }
 
-    // Per-page independent zoom state
+    // Scroll view unified pinch-to-zoom & pan state
+    var scrollScale by remember { mutableFloatStateOf(1f) }
+    var scrollOffsetX by remember { mutableFloatStateOf(0f) }
+    var scrollOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // Per-page independent zoom state (for Page view)
     val pageZooms = remember { androidx.compose.runtime.mutableStateMapOf<Int, PdfPageZoomState>() }
 
     DisposableEffect(file.absolutePath) {
@@ -318,6 +335,7 @@ private fun PdfDocumentViewer(file: File) {
     val pagerState = rememberPagerState(initialPage = currentPageIdx.coerceIn(0, pageCount - 1)) { pageCount }
     val listState = rememberLazyListState()
     val activeZoom = pageZooms[currentPageIdx] ?: PdfPageZoomState()
+    val displayedScale = if (isSinglePageMode) activeZoom.scale else scrollScale
 
     LaunchedEffect(pagerState.currentPage, isSinglePageMode) {
         if (isSinglePageMode) currentPageIdx = pagerState.currentPage
@@ -332,7 +350,6 @@ private fun PdfDocumentViewer(file: File) {
             .background(if (ext.isDark) Color(0xFF07080B) else Color(0xFFE2E6EC))
     ) {
         if (isSinglePageMode) {
-            // Instant-response fullscreen single-page pager with zero scroll conflict when pinching/panning!
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = activeZoom.scale <= 1.03f,
@@ -347,28 +364,80 @@ private fun PdfDocumentViewer(file: File) {
                 )
             }
         } else {
-            // Continuous vertical overview — tap any page to open crisp fullscreen zoom!
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(count = pageCount, key = { it }) { index ->
-                    PdfOverviewCard(
-                        renderer = activeRenderer,
-                        pageIndex = index,
-                        onTap = {
-                            currentPageIdx = index
-                            isSinglePageMode = true
+            // Scroll view by default with smooth 2-finger pinch-to-zoom, 4-way pan when zoomed,
+            // and effortless 1-finger vertical scrolling when at 1x!
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scrollScale > 1.05f) {
+                                    scrollScale = 1f
+                                    scrollOffsetX = 0f
+                                    scrollOffsetY = 0f
+                                } else {
+                                    scrollScale = 2.2f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || scrollScale > 1.03f) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    if (zoomChange != 1f || (pressedCount == 1 && scrollScale > 1.03f)) {
+                                        val nextScale = (scrollScale * zoomChange).coerceIn(1f, 4.0f)
+                                        scrollScale = nextScale
+                                        if (nextScale <= 1.02f) {
+                                            scrollScale = 1f
+                                            scrollOffsetX = 0f
+                                            scrollOffsetY = 0f
+                                        } else {
+                                            val maxX = (size.width * (nextScale - 1f)) * 0.5f
+                                            val maxY = (size.height * (nextScale - 1f)) * 0.5f
+                                            scrollOffsetX = (scrollOffsetX + panChange.x).coerceIn(-maxX, maxX)
+                                            scrollOffsetY = (scrollOffsetY + panChange.y).coerceIn(-maxY, maxY)
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
-                    )
+                    }
+            ) {
+                LazyColumn(
+                    state = listState,
+                    userScrollEnabled = scrollScale <= 1.03f,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scrollScale
+                            scaleY = scrollScale
+                            translationX = scrollOffsetX
+                            translationY = scrollOffsetY
+                        }
+                ) {
+                    items(count = pageCount, key = { it }) { index ->
+                        PdfOverviewCard(
+                            renderer = activeRenderer,
+                            pageIndex = index,
+                            onTap = {}
+                        )
+                    }
+                    item { Spacer(Modifier.height(84.dp)) }
                 }
-                item { Spacer(Modifier.height(74.dp)) }
             }
         }
 
-        // Crisp floating bottom control bar
+        // Crisp floating bottom page indicator & mode toggle
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -398,21 +467,51 @@ private fun PdfDocumentViewer(file: File) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable {
                         pageZooms.clear()
+                        scrollScale = 1f
+                        scrollOffsetX = 0f
+                        scrollOffsetY = 0f
                         isSinglePageMode = !isSinglePageMode
                     }
                 )
-                if (activeZoom.scale > 1.05f) {
+                if (displayedScale > 1.05f) {
                     Text(
-                        text = "${(activeZoom.scale * 100).toInt()}% • Reset",
-                        color = BrandVolt,
+                        text = "${(displayedScale * 100).toInt()}% • Reset",
+                        color = ext.accentInteractive,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
-                            pageZooms[currentPageIdx] = PdfPageZoomState()
+                            if (isSinglePageMode) {
+                                pageZooms[currentPageIdx] = PdfPageZoomState()
+                            } else {
+                                scrollScale = 1f
+                                scrollOffsetX = 0f
+                                scrollOffsetY = 0f
+                            }
                         }
                     )
                 }
             }
+        }
+
+        // Simple floating PDF Editor pen button at the bottom-right corner
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 68.dp)
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(BrandVolt)
+                .border(1.dp, Color(0x22000000), CircleShape)
+                .clickable { onEditClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = "Edit PDF",
+                tint = BrandVoltDarkText,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
