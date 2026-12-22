@@ -100,7 +100,7 @@ fun HomeScreen(
     onPhotosToPdf: () -> Unit,
     onMergePdfs: () -> Unit,
     onCompressPdf: (DocItem?) -> Unit,
-    onEditPdf: (DocItem) -> Unit,
+    onEditPdf: (DocItem?) -> Unit,
     onOpenAnyFile: () -> Unit,
     onOpenDoc: (DocItem) -> Unit,
     onShareDoc: (DocItem) -> Unit,
@@ -200,21 +200,52 @@ fun HomeScreen(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
         ) {
-            // Compact PDF tools row (zero clipping, clear action labels — black banner removed!)
+            // Clean 2×2 PDF tools grid — full labels, zero truncation, compact vertical footprint
             item {
-                Spacer(Modifier.height(6.dp))
-                Row(
+                Spacer(Modifier.height(4.dp))
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    QuickTypeCard("Create PDF", WordAccent, Icons.Outlined.PhotoLibrary, Modifier.weight(1f)) { onPhotosToPdf() }
-                    QuickTypeCard("Merge PDF", SlidesAccent, Icons.Outlined.MergeType, Modifier.weight(1f)) { onMergePdfs() }
-                    QuickTypeCard("Compress", ExcelAccent, Icons.Outlined.Compress, Modifier.weight(1f)) { onCompressPdf(null) }
-                    QuickTypeCard("Edit PDF", PdfAccent, Icons.Outlined.Edit, Modifier.weight(1f)) {
-                        val firstPdf = documents.firstOrNull { it.category == DocCategory.PDF }
-                        if (firstPdf != null) onEditPdf(firstPdf) else onOpenAnyFile()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ToolGridCard(
+                            label = "Create PDF",
+                            accent = WordAccent,
+                            icon = Icons.Outlined.PhotoLibrary,
+                            modifier = Modifier.weight(1f),
+                            onClick = onPhotosToPdf
+                        )
+                        ToolGridCard(
+                            label = "Merge PDF",
+                            accent = SlidesAccent,
+                            icon = Icons.Outlined.MergeType,
+                            modifier = Modifier.weight(1f),
+                            onClick = onMergePdfs
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ToolGridCard(
+                            label = "Compress PDF",
+                            accent = ExcelAccent,
+                            icon = Icons.Outlined.Compress,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onCompressPdf(null) }
+                        )
+                        ToolGridCard(
+                            label = "Edit PDF",
+                            accent = PdfAccent,
+                            icon = Icons.Outlined.Edit,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onEditPdf(null) }
+                        )
                     }
                 }
             }
@@ -782,6 +813,47 @@ private fun SegmentedChip(
             },
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ToolGridCard(
+    label: String,
+    accent: Color,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface)
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis

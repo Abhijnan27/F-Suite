@@ -1,7 +1,7 @@
 {
-  "versionCode": 10,
-  "versionName": "2.1.0",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v2.1.0/F-Suite.apk",
+  "versionCode": 11,
+  "versionName": "2.2.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v2.2.0/F-Suite.apk",
   "sizeBytes": 3189271,
-  "releaseNotes": "Removed the top black banner, added compact non-clipping PDF tools row (Create PDF, Merge PDF, Compress, Edit PDF), simplified Settings with smart defaults (Natural scan, A4, High quality, Auto-scan, HDR, OIS, Vibration) and Built by Abhijnan Baidya credit, plus a sleek launch splash screen with F-Suite logo and By Abhijnan."
+  "releaseNotes": "Redesigned 2x2 Home PDF tools grid (Create PDF, Merge PDF, Compress PDF, Edit PDF) with full non-truncated labels, direct system PDF storage pickers for Merge/Compress/Edit, compression % estimates (~20%, ~50%, ~75%) with estimated output size, and fixed readable black Cancel buttons in dialogs."
 }

@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
 
             // PDF Power Tools state
             var showMergeDialog by remember { mutableStateOf(false) }
+            val pendingMergeDocs = remember { mutableStateListOf<DocItem>() }
             var compressTargetDoc by remember { mutableStateOf<DocItem?>(null) }
             var showCompressDialog by remember { mutableStateOf(false) }
             var isToolBusy by remember { mutableStateOf(false) }
@@ -260,6 +261,46 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Toast.makeText(context, "Could not open PDF for editing.", Toast.LENGTH_SHORT).show()
                     }
+                }
+            }
+
+            // System PDF picker for Merge PDF (opens phone storage filtered strictly to PDFs)
+            val mergePdfPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris: List<Uri> ->
+                if (uris.isEmpty()) return@rememberLauncherForActivityResult
+                if (uris.size < 2) {
+                    Toast.makeText(context, "Select at least 2 PDFs to merge.", Toast.LENGTH_SHORT).show()
+                    return@rememberLauncherForActivityResult
+                }
+                scope.launch {
+                    val picked = uris.map { docRepo.registerOpenedUri(it) }
+                    pendingMergeDocs.clear()
+                    pendingMergeDocs.addAll(picked)
+                    showMergeDialog = true
+                }
+            }
+
+            // System PDF picker for Compress PDF
+            val compressPdfPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    compressTargetDoc = doc
+                    showCompressDialog = true
+                }
+            }
+
+            // System PDF picker for Edit PDF
+            val editPdfPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    openPdfEditor(doc)
                 }
             }
 
@@ -443,23 +484,23 @@ class MainActivity : ComponentActivity() {
                                             onStartScan = { startScanner() },
                                             onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
                                             onMergePdfs = {
-                                                val pdfCount = documents.count { it.category == DocCategory.PDF }
-                                                if (pdfCount < 2) {
-                                                    Toast.makeText(context, "Add at least 2 PDFs to merge.", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    showMergeDialog = true
-                                                }
+                                                mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
                                             },
                                             onCompressPdf = { target ->
-                                                val pdfs = documents.filter { it.category == DocCategory.PDF }
-                                                if (pdfs.isEmpty()) {
-                                                    Toast.makeText(context, "No PDFs available to compress yet.", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    compressTargetDoc = target ?: pdfs.first()
+                                                if (target != null) {
+                                                    compressTargetDoc = target
                                                     showCompressDialog = true
+                                                } else {
+                                                    compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
                                                 }
                                             },
-                                            onEditPdf = { openPdfEditor(it) },
+                                            onEditPdf = { target ->
+                                                if (target != null) {
+                                                    openPdfEditor(target)
+                                                } else {
+                                                    editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                                }
+                                            },
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                             onOpenDoc = { openDoc(it) },
                                             onShareDoc = { shareDoc(it) },
@@ -658,17 +699,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Merge PDFs Dialog
-                    if (showMergeDialog) {
-                        val allPdfs = remember(documents) { documents.filter { it.category == DocCategory.PDF } }
-                        val selectedIds = remember { mutableStateListOf<String>() }
+                    // Merge PDFs Dialog (shows PDFs selected directly from phone storage)
+                    if (showMergeDialog && pendingMergeDocs.isNotEmpty()) {
                         var mergeName by remember {
                             mutableStateOf("Merged_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
                         }
                         AlertDialog(
                             onDismissRequest = { if (!isToolBusy) showMergeDialog = false },
                             containerColor = MaterialTheme.colorScheme.surface,
-                            title = { Text("Merge PDFs", fontWeight = FontWeight.SemiBold) },
+                            title = { Text("Merge PDFs", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(
@@ -679,32 +718,33 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = "Select 2 or more PDFs (${selectedIds.size} selected)",
+                                        text = "${pendingMergeDocs.size} PDFs selected",
                                         fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    allPdfs.take(12).forEach { pdf ->
-                                        val checked = pdf.id in selectedIds
+                                    pendingMergeDocs.forEachIndexed { idx, pdf ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable {
-                                                    if (checked) selectedIds.remove(pdf.id) else selectedIds.add(pdf.id)
-                                                }
-                                                .padding(vertical = 3.dp),
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Checkbox(
-                                                checked = checked,
-                                                onCheckedChange = {
-                                                    if (it) selectedIds.add(pdf.id) else selectedIds.remove(pdf.id)
-                                                }
+                                            Text(
+                                                text = "${idx + 1}.",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(end = 8.dp)
                                             )
                                             Text(
                                                 text = pdf.name,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -716,13 +756,12 @@ class MainActivity : ComponentActivity() {
                             },
                             confirmButton = {
                                 Button(
-                                    enabled = selectedIds.size >= 2 && !isToolBusy,
+                                    enabled = pendingMergeDocs.size >= 2 && !isToolBusy,
                                     onClick = {
                                         isToolBusy = true
                                         scope.launch {
                                             try {
-                                                val chosen = allPdfs.filter { it.id in selectedIds }
-                                                val files = chosen.mapNotNull {
+                                                val files = pendingMergeDocs.mapNotNull {
                                                     docRepo.materializeToCache(Uri.parse(it.uriString), it.name)
                                                 }
                                                 val clean = mergeName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "Merged_PDF" }
@@ -735,6 +774,7 @@ class MainActivity : ComponentActivity() {
                                                 PdfBuilder.mergePdfs(files, outFile)
                                                 val saved = docRepo.registerSavedScan(outFile)
                                                 showMergeDialog = false
+                                                pendingMergeDocs.clear()
                                                 Toast.makeText(context, "Merged into ${outFile.name}", Toast.LENGTH_SHORT).show()
                                                 openDoc(saved)
                                             } catch (e: Exception) {
@@ -748,7 +788,16 @@ class MainActivity : ComponentActivity() {
                                 ) { Text("Merge", fontWeight = FontWeight.Bold) }
                             },
                             dismissButton = {
-                                TextButton(enabled = !isToolBusy, onClick = { showMergeDialog = false }) { Text("Cancel") }
+                                TextButton(
+                                    enabled = !isToolBusy,
+                                    onClick = { showMergeDialog = false }
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         )
                     }
@@ -760,7 +809,7 @@ class MainActivity : ComponentActivity() {
                         AlertDialog(
                             onDismissRequest = { if (!isToolBusy) showCompressDialog = false },
                             containerColor = MaterialTheme.colorScheme.surface,
-                            title = { Text("Compress PDF", fontWeight = FontWeight.SemiBold) },
+                            title = { Text("Compress PDF", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
@@ -772,6 +821,9 @@ class MainActivity : ComponentActivity() {
                                     )
                                     CompressLevel.entries.forEach { lvl ->
                                         val chosen = lvl == selectedLevel
+                                        val estBytes = if (targetCompress.sizeBytes > 0L) {
+                                            (targetCompress.sizeBytes * (100 - lvl.approxReductionPercent) / 100L).coerceAtLeast(1024L)
+                                        } else 0L
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -790,8 +842,27 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(lvl.label, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                            Text(lvl.hint, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = lvl.label,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = lvl.hint,
+                                                    fontSize = 11.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (estBytes > 0L) {
+                                                Text(
+                                                    text = "~${formatBytes(estBytes)}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
                                     if (isToolBusy) {
@@ -839,7 +910,16 @@ class MainActivity : ComponentActivity() {
                                 ) { Text("Compress", fontWeight = FontWeight.Bold) }
                             },
                             dismissButton = {
-                                TextButton(enabled = !isToolBusy, onClick = { showCompressDialog = false }) { Text("Cancel") }
+                                TextButton(
+                                    enabled = !isToolBusy,
+                                    onClick = { showCompressDialog = false }
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         )
                     }

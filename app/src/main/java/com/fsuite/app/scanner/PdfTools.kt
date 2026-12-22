@@ -19,10 +19,16 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
-enum class CompressLevel(val label: String, val maxDim: Int, val jpegQuality: Int, val hint: String) {
-    LIGHT("Light", 1800, 82, "Best quality"),
-    BALANCED("Balanced", 1400, 65, "Recommended"),
-    STRONG("Strong", 1050, 45, "Smallest size")
+enum class CompressLevel(
+    val label: String,
+    val maxDim: Int,
+    val jpegQuality: Int,
+    val hint: String,
+    val approxReductionPercent: Int
+) {
+    LIGHT("Light", 1800, 82, "~20% smaller  •  Best quality", 20),
+    BALANCED("Balanced", 1400, 65, "~50% smaller  •  Recommended", 50),
+    STRONG("Strong", 1050, 45, "~75% smaller  •  Smallest size", 75)
 }
 
 data class StrokeAnnotation(
