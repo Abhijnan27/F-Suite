@@ -40,6 +40,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.fsuite.app.scanner.DocPreviewCache
+import com.fsuite.app.scanner.DocVisualPreview
 import com.fsuite.app.scanner.PdfThumbResult
 import com.fsuite.app.scanner.PdfThumbnailCache
 import androidx.compose.material3.AlertDialog
@@ -431,25 +433,15 @@ fun HomeScreen(
                 }
             } else {
                 items(activeList.take(25), key = { it.id }) { doc ->
-                    if (doc.category == DocCategory.PDF) {
-                        PdfVisualCard(
-                            doc = doc,
-                            onClick = { onOpenDoc(doc) },
-                            onShare = { onShareDoc(doc) },
-                            onEdit = { onEditPdf(doc) },
-                            onCompress = { onCompressPdf(doc) },
-                            onRename = { newName -> onRenameDoc(doc, newName) },
-                            onDelete = { onDeleteDoc(doc) }
-                        )
-                    } else {
-                        DocumentListRow(
-                            doc = doc,
-                            onClick = { onOpenDoc(doc) },
-                            onShare = { onShareDoc(doc) },
-                            onRename = { newName -> onRenameDoc(doc, newName) },
-                            onDelete = { onDeleteDoc(doc) }
-                        )
-                    }
+                    PdfVisualCard(
+                        doc = doc,
+                        onClick = { onOpenDoc(doc) },
+                        onShare = { onShareDoc(doc) },
+                        onEdit = { onEditPdf(doc) },
+                        onCompress = { onCompressPdf(doc) },
+                        onRename = { newName -> onRenameDoc(doc, newName) },
+                        onDelete = { onDeleteDoc(doc) }
+                    )
                 }
             }
         }
@@ -908,7 +900,8 @@ private fun QuickTypeCard(
 }
 
 /**
- * Adobe Scan-style visual PDF card with live Page 1 thumbnail preview (~3 cards per screen).
+ * Universal visual document card showing live miniature previews for PDF, Images,
+ * Excel/CSV, Word, PowerPoint, Text/Code, and styled badges for other file types.
  */
 @Composable
 private fun PdfVisualCard(
@@ -923,13 +916,14 @@ private fun PdfVisualCard(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
-    var thumbResult by remember(doc.uriString) { mutableStateOf<PdfThumbResult?>(null) }
+    var preview by remember(doc.uriString) { mutableStateOf<DocVisualPreview?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf(doc.name.substringBeforeLast('.')) }
+    val isPdf = doc.category == DocCategory.PDF
 
     LaunchedEffect(doc.uriString) {
-        thumbResult = PdfThumbnailCache.getFirstPage(context, doc.uriString, targetWidth = 300)
+        preview = DocPreviewCache.getPreview(context, doc)
     }
 
     val dateStr = remember(doc.lastModifiedMs) {
@@ -947,16 +941,16 @@ private fun PdfVisualCard(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Live Page 1 thumbnail
+        // Live visual preview card for ALL file types
         Box(
             modifier = Modifier
                 .size(width = 80.dp, height = 104.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color.White)
+                .background(if (preview != null) Color.White else doc.category.accent.copy(alpha = 0.12f))
                 .border(1.dp, ext.cardBorder, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
-            val res = thumbResult
+            val res = preview
             if (res != null && !res.bitmap.isRecycled) {
                 Image(
                     bitmap = res.bitmap.asImageBitmap(),
@@ -965,7 +959,12 @@ private fun PdfVisualCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Text("PDF", color = PdfAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = doc.category.badge,
+                    color = doc.category.accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
@@ -991,9 +990,7 @@ private fun PdfVisualCard(
                         append(dateStr)
                         append("  •  ")
                         append(doc.formattedSize)
-                        thumbResult?.let {
-                            if (it.pageCount > 0) append("  •  ${it.pageCount}p")
-                        }
+                        preview?.badgeCount?.let { append("  •  $it") }
                     },
                     color = ext.subtleValueText,
                     fontSize = 11.5.sp,
@@ -1001,7 +998,7 @@ private fun PdfVisualCard(
                 )
             }
 
-            // Clean quick action row: Share, Edit PDF, More
+            // Clean quick action row: Share, (Edit for PDF), More
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1009,19 +1006,23 @@ private fun PdfVisualCard(
                 IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Outlined.Share, "Share", tint = ext.rowIconTint, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.Edit, "Edit PDF", tint = ext.accentInteractive, modifier = Modifier.size(18.dp))
+                if (isPdf) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Edit, "Edit PDF", tint = ext.accentInteractive, modifier = Modifier.size(18.dp))
+                    }
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Outlined.MoreVert, "More", tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Compress PDF") },
-                            leadingIcon = { Icon(Icons.Outlined.Compress, null) },
-                            onClick = { menuOpen = false; onCompress() }
-                        )
+                        if (isPdf) {
+                            DropdownMenuItem(
+                                text = { Text("Compress PDF") },
+                                leadingIcon = { Icon(Icons.Outlined.Compress, null) },
+                                onClick = { menuOpen = false; onCompress() }
+                            )
+                        }
                         if (doc.isInternalScan) {
                             DropdownMenuItem(
                                 text = { Text("Rename") },
