@@ -47,7 +47,7 @@ enum class FileSortOrder(val label: String) {
 }
 
 data class FSuiteSettings(
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val autoScanEnabled: Boolean = true,
     val autoCaptureDelayMs: Int = 1100,
     val defaultFilter: ScanFilter = ScanFilter.MAGIC_COLOR,
@@ -67,7 +67,7 @@ class AppSettingsRepository(context: Context) {
     val settings: StateFlow<FSuiteSettings> = _settings.asStateFlow()
 
     private fun load(): FSuiteSettings = FSuiteSettings(
-        themeMode = enumByName(prefs.getString("theme_mode", null), AppThemeMode.DARK),
+        themeMode = enumByName(prefs.getString("theme_mode_v2", null), AppThemeMode.LIGHT),
         autoScanEnabled = prefs.getBoolean("auto_scan_enabled", true),
         autoCaptureDelayMs = prefs.getInt("auto_capture_delay_ms", 1100).coerceIn(600, 2200),
         defaultFilter = enumByName(prefs.getString("default_filter", null), ScanFilter.MAGIC_COLOR),
@@ -83,7 +83,7 @@ class AppSettingsRepository(context: Context) {
         val next = transform(_settings.value)
         _settings.value = next
         prefs.edit()
-            .putString("theme_mode", next.themeMode.name)
+            .putString("theme_mode_v2", next.themeMode.name)
             .putBoolean("auto_scan_enabled", next.autoScanEnabled)
             .putInt("auto_capture_delay_ms", next.autoCaptureDelayMs)
             .putString("default_filter", next.defaultFilter.name)

@@ -180,7 +180,7 @@ object AppUpdater {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
-            Toast.makeText(context, "Allow F Suite to install updates, then tap Install Update.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Allow F-Suite to install updates, then tap Install Update.", Toast.LENGTH_LONG).show()
             return try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

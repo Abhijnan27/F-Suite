@@ -127,14 +127,14 @@ private val SubtleDarkScheme = darkColorScheme(
 private val SubtleLightScheme = lightColorScheme(
     primary = BrandVolt,
     onPrimary = BrandVoltDarkText,
-    secondary = Color(0xFF1E293B),
+    secondary = Color(0xFF0F172A),
     onSecondary = Color(0xFFFFFFFF),
-    background = Color(0xFFF7F8FA),
-    onBackground = Color(0xFF111827),
+    background = Color(0xFFF6F7F9),
+    onBackground = Color(0xFF0F172A),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFEDF0F4),
-    onSurfaceVariant = Color(0xFF6B7280),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFEEF1F5),
+    onSurfaceVariant = Color(0xFF64748B),
     error = Color(0xFFDC2626)
 )
 
@@ -164,7 +164,7 @@ private val LightExtended = ExtendedColors(
 
 @Composable
 fun FSuiteTheme(
-    themeMode: AppThemeMode = AppThemeMode.DARK,
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
     content: @Composable () -> Unit
 ) {
     val isDark = themeMode == AppThemeMode.DARK

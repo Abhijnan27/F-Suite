@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.fsuite.app.ui.theme.BrandVolt
 import com.fsuite.app.ui.theme.BrandVoltDarkText
+import com.fsuite.app.ui.theme.LocalExtendedColors
 import com.fsuite.app.update.AppUpdater
 import com.fsuite.app.update.UpdateInfo
 import kotlinx.coroutines.Job
@@ -73,6 +75,8 @@ fun UpdateDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
 
     var phase by remember { mutableStateOf(DownloadPhase.IDLE) }
     var progressPercent by remember { mutableIntStateOf(0) }
@@ -122,8 +126,8 @@ fun UpdateDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(DialogSurface)
-                .border(1.dp, DialogBorder, RoundedCornerShape(22.dp))
+                .background(colors.surface)
+                .border(1.dp, ext.cardBorder, RoundedCornerShape(22.dp))
                 .padding(22.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -131,7 +135,7 @@ fun UpdateDialog(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(BrandVolt.copy(alpha = 0.14f)),
+                        .background(if (ext.isDark) BrandVolt.copy(alpha = 0.14f) else Color(0xFF0F172A)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -143,11 +147,11 @@ fun UpdateDialog(
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Update Available", color = DialogTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Update available", color = colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "F Suite v${updateInfo.versionName}  •  $formattedSize",
-                        color = BrandVolt,
+                        "F-Suite v${updateInfo.versionName}  •  $formattedSize",
+                        color = ext.accentInteractive,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -156,18 +160,18 @@ fun UpdateDialog(
 
             if (updateInfo.releaseNotes.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
-                Text("What's new", color = DialogTextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("What's new", color = ext.subtleValueText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 140.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(DialogCardSurface)
+                        .background(colors.surfaceVariant)
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text(updateInfo.releaseNotes, color = DialogTextPrimary.copy(alpha = 0.92f), fontSize = 13.sp, lineHeight = 19.sp)
+                    Text(updateInfo.releaseNotes, color = colors.onSurface.copy(alpha = 0.92f), fontSize = 13.sp, lineHeight = 19.sp)
                 }
             }
 

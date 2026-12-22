@@ -27,18 +27,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,11 +54,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import com.fsuite.app.data.AppThemeMode
 import com.fsuite.app.data.AppSettingsRepository
 import com.fsuite.app.data.DocumentRepository
 import com.fsuite.app.data.PdfPageSize
@@ -229,74 +233,82 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val isDark = settings.themeMode == AppThemeMode.DARK
+            val view = LocalView.current
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !isDark && activeScreen != ActiveScreen.Scanner
+                controller.isAppearanceLightNavigationBars = !isDark && activeScreen != ActiveScreen.Scanner
+            }
+
             FSuiteTheme(themeMode = settings.themeMode) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     when (val screen = activeScreen) {
                         ActiveScreen.Tabs -> {
-                            when (currentTab) {
-                                MainTab.HOME -> HomeScreen(
-                                    documents = documents,
-                                    onStartScan = { startScanner() },
-                                    onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
-                                    onOpenDoc = { openDoc(it) },
-                                    onShareDoc = { shareDoc(it) },
-                                    onRenameDoc = { doc, name ->
-                                        scope.launch { docRepo.renameInternalScan(doc, name) }
-                                    },
-                                    onDeleteDoc = { doc ->
-                                        scope.launch { docRepo.deleteDocument(doc) }
-                                    },
-                                    onSeeAllFiles = { currentTab = MainTab.FILES }
-                                )
-                                MainTab.FILES -> FilesVaultScreen(
-                                    documents = documents,
-                                    onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
-                                    onOpenDoc = { openDoc(it) },
-                                    onShareDoc = { shareDoc(it) },
-                                    onRenameDoc = { doc, name ->
-                                        scope.launch { docRepo.renameInternalScan(doc, name) }
-                                    },
-                                    onDeleteDoc = { doc ->
-                                        scope.launch { docRepo.deleteDocument(doc) }
-                                    }
-                                )
-                                MainTab.SETTINGS -> SettingsScreen(
-                                    settings = settings,
-                                    isCheckingUpdate = isCheckingUpdate,
-                                    updateStatusMessage = updateStatusMsg,
-                                    onUpdateSettings = { settingsRepo.update(it) },
-                                    onCheckUpdates = {
-                                        isCheckingUpdate = true
-                                        updateStatusMsg = "Checking GitHub Releases..."
-                                        scope.launch {
-                                            when (val res = AppUpdater.checkForUpdateResult(BuildConfig.VERSION_CODE)) {
-                                                is UpdateCheckResult.Available -> {
-                                                    availableUpdate = res.info
-                                                    updateStatusMsg = "Update v${res.info.versionName} available!"
-                                                }
-                                                UpdateCheckResult.UpToDate -> {
-                                                    updateStatusMsg = "You're on the latest version (v${BuildConfig.VERSION_NAME})."
-                                                }
-                                                UpdateCheckResult.Error -> {
-                                                    updateStatusMsg = "Could not check right now. Check connection."
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    when (currentTab) {
+                                        MainTab.HOME -> HomeScreen(
+                                            documents = documents,
+                                            onStartScan = { startScanner() },
+                                            onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                            onOpenDoc = { openDoc(it) },
+                                            onShareDoc = { shareDoc(it) },
+                                            onRenameDoc = { doc, name ->
+                                                scope.launch { docRepo.renameInternalScan(doc, name) }
+                                            },
+                                            onDeleteDoc = { doc ->
+                                                scope.launch { docRepo.deleteDocument(doc) }
+                                            },
+                                            onSeeAllFiles = { currentTab = MainTab.FILES }
+                                        )
+                                        MainTab.FILES -> FilesVaultScreen(
+                                            documents = documents,
+                                            onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                            onOpenDoc = { openDoc(it) },
+                                            onShareDoc = { shareDoc(it) },
+                                            onRenameDoc = { doc, name ->
+                                                scope.launch { docRepo.renameInternalScan(doc, name) }
+                                            },
+                                            onDeleteDoc = { doc ->
+                                                scope.launch { docRepo.deleteDocument(doc) }
+                                            }
+                                        )
+                                        MainTab.SETTINGS -> SettingsScreen(
+                                            settings = settings,
+                                            isCheckingUpdate = isCheckingUpdate,
+                                            updateStatusMessage = updateStatusMsg,
+                                            onUpdateSettings = { settingsRepo.update(it) },
+                                            onCheckUpdates = {
+                                                isCheckingUpdate = true
+                                                updateStatusMsg = "Checking GitHub..."
+                                                scope.launch {
+                                                    when (val res = AppUpdater.checkForUpdateResult(BuildConfig.VERSION_CODE)) {
+                                                        is UpdateCheckResult.Available -> {
+                                                            availableUpdate = res.info
+                                                            updateStatusMsg = "Version ${res.info.versionName} is ready"
+                                                        }
+                                                        UpdateCheckResult.UpToDate -> {
+                                                            updateStatusMsg = "You're on the latest version"
+                                                        }
+                                                        UpdateCheckResult.Error -> {
+                                                            updateStatusMsg = "Couldn't check right now"
+                                                        }
+                                                    }
+                                                    isCheckingUpdate = false
                                                 }
                                             }
-                                            isCheckingUpdate = false
-                                        }
+                                        )
                                     }
+                                }
+
+                                // Solid, non-overlapping bottom navigation bar
+                                BottomDockBar(
+                                    currentTab = currentTab,
+                                    onTabSelected = { currentTab = it },
+                                    onScanClick = { startScanner() }
                                 )
                             }
-
-                            // Floating slick bottom navigation dock
-                            BottomDockBar(
-                                currentTab = currentTab,
-                                onTabSelected = { currentTab = it },
-                                onScanClick = { startScanner() },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp)
-                            )
                         }
 
                         ActiveScreen.Scanner -> {
@@ -354,7 +366,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             val savedDoc = docRepo.registerSavedScan(outFile, snapshot.size)
                                             scanPages.clear()
-                                            Toast.makeText(context, "Saved to Documents/F Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Saved to Documents/F-Suite/${outFile.name}", Toast.LENGTH_SHORT).show()
                                             openDoc(savedDoc)
                                         } catch (e: Exception) {
                                             Toast.makeText(context, "Failed to save PDF: ${e.message}", Toast.LENGTH_LONG).show()
@@ -432,34 +444,74 @@ private fun BottomDockBar(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(colors.surface.copy(alpha = 0.96f))
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(26.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically
+            .background(colors.surface)
     ) {
-        DockTabItem(Icons.Outlined.Home, "Home", currentTab == MainTab.HOME) { onTabSelected(MainTab.HOME) }
-        DockTabItem(Icons.Outlined.Folder, "Files", currentTab == MainTab.FILES) { onTabSelected(MainTab.FILES) }
-
-        // Signature BrandVolt Scan pill
+        HorizontalDivider(color = ext.dividerColor, thickness = 1.dp)
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(BrandVolt)
-                .clickable { onScanClick() }
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Outlined.DocumentScanner, "Scan", tint = BrandVoltDarkText, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Scan", color = BrandVoltDarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
+            DockTabItem(
+                icon = Icons.Outlined.Home,
+                label = "Home",
+                selected = currentTab == MainTab.HOME,
+                modifier = Modifier.weight(1f)
+            ) { onTabSelected(MainTab.HOME) }
 
-        DockTabItem(Icons.Outlined.Settings, "Settings", currentTab == MainTab.SETTINGS) { onTabSelected(MainTab.SETTINGS) }
+            DockTabItem(
+                icon = Icons.Outlined.Folder,
+                label = "Files",
+                selected = currentTab == MainTab.FILES,
+                modifier = Modifier.weight(1f)
+            ) { onTabSelected(MainTab.FILES) }
+
+            // Iconic BrandVolt Scan action — balanced width, zero wrapping
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onScanClick() }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 46.dp, height = 32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BrandVolt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DocumentScanner,
+                        contentDescription = "Scan",
+                        tint = BrandVoltDarkText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "Scan",
+                    color = colors.onSurface,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            DockTabItem(
+                icon = Icons.Outlined.Settings,
+                label = "Settings",
+                selected = currentTab == MainTab.SETTINGS,
+                modifier = Modifier.weight(1f)
+            ) { onTabSelected(MainTab.SETTINGS) }
+        }
     }
 }
 
@@ -468,24 +520,29 @@ private fun DockTabItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
-    val tint = if (selected) BrandVolt else ext.subtleValueText
+    val activeColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A)
+    val tint = if (selected) activeColor else ext.subtleValueText
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(vertical = 6.dp)
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.height(2.dp))
+        Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             color = tint,
-            fontSize = 10.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

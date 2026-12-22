@@ -117,7 +117,7 @@ class DocumentRepository(private val context: Context) {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
                     put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/F Suite")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/F-Suite")
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -132,7 +132,7 @@ class DocumentRepository(private val context: Context) {
                 @Suppress("DEPRECATION")
                 val pubDir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                    "F Suite"
+                    "F-Suite"
                 ).apply { mkdirs() }
                 file.copyTo(File(pubDir, file.name), overwrite = true)
             }

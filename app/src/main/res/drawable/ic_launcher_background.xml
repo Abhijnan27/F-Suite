@@ -4,10 +4,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep obsidian canvas -->
     <path
-        android:fillColor="#0B0D11"
+        android:fillColor="#0D1015"
         android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle radial depth ring -->
     <path
-        android:fillColor="#151921"
-        android:pathData="M54,10a44,44 0 1,0 0,88a44,44 0 1,0 0,-88z" />
+        android:fillColor="#151A22"
+        android:pathData="M54,8a46,46 0 1,0 0,92a46,46 0 1,0 0,-92z" />
+    <path
+        android:fillColor="#1A2029"
+        android:pathData="M54,18a36,36 0 1,0 0,72a36,36 0 1,0 0,-72z" />
 </vector>

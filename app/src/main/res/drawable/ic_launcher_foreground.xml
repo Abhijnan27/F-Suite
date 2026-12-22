@@ -4,26 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Subtle document sheet outline -->
-    <path
-        android:fillColor="#1B1F28"
-        android:strokeColor="#334155"
-        android:strokeWidth="2.2"
-        android:pathData="M34,26h28l12,12v42a4,4 0 0,1 -4,4H34a4,4 0 0,1 -4,-4V30a4,4 0 0,1 4,-4z" />
-    <!-- Folded corner -->
-    <path
-        android:fillColor="#262C38"
-        android:pathData="M62,26v10a2,2 0 0,0 2,2h10z" />
-    <!-- Bold stylized F in BrandVolt -->
+    <!-- Sleek rounded geometric F-mark with document-slice proportions -->
+    <!-- Vertical stem -->
     <path
         android:fillColor="#B7F10B"
-        android:pathData="M43,44h22v6H50v7h13v6H50v12h-7V44z" />
-    <!-- Scan corner brackets in BrandVolt -->
+        android:pathData="M34,35c0,-4.4 3.6,-8 8,-8h4v46c0,3.9 -3.1,7 -7,7s-5,-2.2 -5,-5V35z" />
+    <!-- Top sweeping bar (forms crisp F-crown + subtle scan plane) -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#B7F10B"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M24,33v-9a3,3 0 0,1 3,-3h9M84,33v-9a3,3 0 0,0 -3,-3h-9M24,75v9a3,3 0 0,0 3,3h9M84,75v9a3,3 0 0,1 -3,3h-9" />
+        android:fillColor="#B7F10B"
+        android:pathData="M42,27h28c3.9,0 7,3.1 7,7s-3.1,7 -7,7H42V27z" />
+    <!-- Clean middle bar (shorter optical harmony in warm off-white for refined two-tone polish) -->
+    <path
+        android:fillColor="#F4F7FA"
+        android:pathData="M42,49h19c3.6,0 6.5,2.9 6.5,6.5S64.6,62 61,62H42V49z" />
+    <!-- Subtle precision corner dot echoing auto-scan lock -->
+    <path
+        android:fillColor="#B7F10B"
+        android:pathData="M71.5,51.5a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z" />
 </vector>

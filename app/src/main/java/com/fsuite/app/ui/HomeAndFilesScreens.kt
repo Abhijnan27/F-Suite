@@ -22,20 +22,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,10 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,261 +105,332 @@ fun HomeScreen(
         else documents.filter { it.category == selectedCategory }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(colors.background),
-        contentPadding = PaddingValues(bottom = 110.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
     ) {
-        // Brand Header
-        item {
+        // Pinned solid top header so scrolled content never collides with status bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.background)
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF0D1015)),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.ic_launcher_foreground),
+                    contentDescription = "F-Suite logo",
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "F-Suite",
+                    color = colors.onBackground,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "Scan & read any file",
+                    color = ext.subtleValueText,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Spacer(Modifier.width(10.dp))
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
+                    .clickable { onOpenAnyFile() }
+                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(BrandVolt),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("F", color = BrandVoltDarkText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.width(11.dp))
-                    Column {
-                        Text(
-                            text = "F Suite",
-                            color = colors.onBackground,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp
-                        )
-                        Text(
-                            text = "Scan & Universal Docs  •  Zero Ads",
-                            color = ext.subtleValueText,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.surfaceVariant)
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(999.dp))
-                        .clickable { onOpenAnyFile() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.FolderOpen, null, tint = BrandVolt, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Open", color = colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = "Open file",
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Open",
+                    color = colors.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
-        // Hero Auto-Scan Card
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            if (ext.isDark) listOf(Color(0xFF171C12), Color(0xFF11151B))
-                            else listOf(Color(0xFF11151B), Color(0xFF1B2214))
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
+        ) {
+            // Crisp dark focal hero card — strong contrast on airy Light mode
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (ext.isDark) Color(0xFF161B15) else Color(0xFF11151B))
+                        .border(
+                            width = 1.dp,
+                            color = if (ext.isDark) BrandVolt.copy(alpha = 0.28f) else Color.Transparent,
+                            shape = RoundedCornerShape(22.dp)
                         )
-                    )
-                    .border(1.dp, BrandVolt.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
-                    .clickable { onStartScan() }
-                    .padding(20.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                        .clickable { onStartScan() }
+                        .padding(22.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(BrandVolt.copy(alpha = 0.16f))
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                        ) {
-                            Icon(Icons.Outlined.AutoAwesome, null, tint = BrandVolt, modifier = Modifier.size(12.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("AUTO-SCAN PRO", color = BrandVolt, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Scan a document",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Auto-detects page edges and saves a clean, sharp PDF.",
+                                color = Color(0xFFA1ACBD),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(BrandVolt),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DocumentScanner,
+                                contentDescription = "Scan document",
+                                tint = BrandVoltDarkText,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick open file type tiles
+            item {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickTypeCard("PDF", PdfAccent, Icons.Outlined.PictureAsPdf, Modifier.weight(1f)) { onOpenAnyFile() }
+                    QuickTypeCard("Excel", ExcelAccent, Icons.Outlined.TableChart, Modifier.weight(1f)) { onOpenAnyFile() }
+                    QuickTypeCard("Word", WordAccent, Icons.Outlined.Description, Modifier.weight(1f)) { onOpenAnyFile() }
+                    QuickTypeCard("Slides", SlidesAccent, Icons.Outlined.Slideshow, Modifier.weight(1f)) { onOpenAnyFile() }
+                }
+            }
+
+            // Recent section header & filter chips
+            item {
+                Spacer(Modifier.height(24.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent",
+                        color = colors.onBackground,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
+                    )
+                    if (documents.isNotEmpty()) {
                         Text(
-                            text = "Scan to Crisp PDF",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp
+                            text = "See all",
+                            color = ext.accentInteractive,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onSeeAllFiles() }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        listOf(
+                            DocCategory.ALL,
+                            DocCategory.PDF,
+                            DocCategory.EXCEL,
+                            DocCategory.WORD,
+                            DocCategory.SLIDES,
+                            DocCategory.TEXT,
+                            DocCategory.IMAGE,
+                            DocCategory.ARCHIVE
+                        )
+                    ) { cat ->
+                        val selected = cat == selectedCategory
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    when {
+                                        selected && ext.isDark -> BrandVolt
+                                        selected -> Color(0xFF0F172A)
+                                        else -> colors.surface
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) Color.Transparent else ext.cardBorder,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { selectedCategory = cat }
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = cat.label,
+                                color = when {
+                                    selected && ext.isDark -> BrandVoltDarkText
+                                    selected -> Color.White
+                                    else -> colors.onSurface
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            if (filtered.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.surface)
+                            .border(1.dp, ext.cardBorder, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 22.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                tint = ext.subtleValueText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (selectedCategory == DocCategory.ALL) "Your desk is clear"
+                            else "No ${selectedCategory.label} files yet",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Auto edge detect, Magic Color & multi-page batching.",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
+                            text = "Scan a page or open a file to see it here.",
+                            color = ext.subtleValueText,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
                         )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(BrandVolt),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DocumentScanner,
-                            contentDescription = "Scan",
-                            tint = BrandVoltDarkText,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick corporate file type launchers
-        item {
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickTypeCard("PDF", PdfAccent, Icons.Outlined.PictureAsPdf, Modifier.weight(1f)) { onOpenAnyFile() }
-                QuickTypeCard("Excel", ExcelAccent, Icons.Outlined.TableChart, Modifier.weight(1f)) { onOpenAnyFile() }
-                QuickTypeCard("Word", WordAccent, Icons.Outlined.Description, Modifier.weight(1f)) { onOpenAnyFile() }
-                QuickTypeCard("Slides", SlidesAccent, Icons.Outlined.Slideshow, Modifier.weight(1f)) { onOpenAnyFile() }
-            }
-        }
-
-        // Category Filter Chips
-        item {
-            Spacer(Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Recent Documents", color = colors.onBackground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                if (documents.isNotEmpty()) {
-                    Text(
-                        text = "See all",
-                        color = ext.accentInteractive,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { onSeeAllFiles() }
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(
-                    listOf(
-                        DocCategory.ALL,
-                        DocCategory.PDF,
-                        DocCategory.EXCEL,
-                        DocCategory.WORD,
-                        DocCategory.SLIDES,
-                        DocCategory.TEXT,
-                        DocCategory.IMAGE,
-                        DocCategory.ARCHIVE
-                    )
-                ) { cat ->
-                    val selected = cat == selectedCategory
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) BrandVolt else colors.surfaceVariant)
-                            .border(
-                                1.dp,
-                                if (selected) BrandVolt else ext.cardBorder,
-                                RoundedCornerShape(999.dp)
-                            )
-                            .clickable { selectedCategory = cat }
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = cat.label,
-                            color = if (selected) BrandVoltDarkText else colors.onSurface,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-
-        if (filtered.isEmpty()) {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 28.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(colors.surface)
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(18.dp))
-                        .padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(Icons.Outlined.GridView, null, tint = ext.subtleValueText, modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (selectedCategory == DocCategory.ALL) "No documents yet" else "No ${selectedCategory.label} files yet",
-                        color = colors.onSurface,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Scan a physical document or open any PDF, Excel, Word, PowerPoint, or file from your phone.",
-                        color = ext.subtleValueText,
-                        fontSize = 12.5.sp
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onStartScan,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Scan Now", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                        }
-                        Button(
-                            onClick = onOpenAnyFile,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceVariant, contentColor = colors.onSurface)
-                        ) {
-                            Text("Open File", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                            Button(
+                                onClick = onStartScan,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrandVolt,
+                                    contentColor = BrandVoltDarkText
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Scan now",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Button(
+                                onClick = onOpenAnyFile,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.surfaceVariant,
+                                    contentColor = colors.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Open file",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            items(filtered.take(20), key = { it.id }) { doc ->
-                DocumentListRow(
-                    doc = doc,
-                    onClick = { onOpenDoc(doc) },
-                    onShare = { onShareDoc(doc) },
-                    onRename = { newName -> onRenameDoc(doc, newName) },
-                    onDelete = { onDeleteDoc(doc) }
-                )
+            } else {
+                items(filtered.take(20), key = { it.id }) { doc ->
+                    DocumentListRow(
+                        doc = doc,
+                        onClick = { onOpenDoc(doc) },
+                        onShare = { onShareDoc(doc) },
+                        onRename = { newName -> onRenameDoc(doc, newName) },
+                        onDelete = { onDeleteDoc(doc) }
+                    )
+                }
             }
         }
     }
@@ -393,79 +463,174 @@ fun FilesVaultScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
-        Row(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+    ) {
+        // Solid pinned header
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(colors.background)
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
-            Column {
-                Text("Files", color = colors.onBackground, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("${documents.size} documents in F Suite", color = ext.subtleValueText, fontSize = 12.sp)
-            }
-            Button(
-                onClick = onOpenAnyFile,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.FolderOpen, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Browse", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-            }
-        }
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search documents...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = BrandVolt,
-                unfocusedBorderColor = ext.cardBorder
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(FileSortOrder.entries) { order ->
-                val selected = sortOrder == order
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) BrandVolt else colors.surfaceVariant)
-                        .clickable { sortOrder = order }
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = order.label,
-                        color = if (selected) BrandVoltDarkText else colors.onSurface,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        text = "Files",
+                        color = colors.onBackground,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp
                     )
+                    Text(
+                        text = if (documents.size == 1) "1 document" else "${documents.size} documents",
+                        color = ext.subtleValueText,
+                        fontSize = 12.5.sp
+                    )
+                }
+                Button(
+                    onClick = onOpenAnyFile,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                        contentColor = if (ext.isDark) BrandVoltDarkText else Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Browse", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search files...", fontSize = 13.5.sp, color = ext.subtleValueText) },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, null, tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(13.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                    unfocusedBorderColor = ext.cardBorder,
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FileSortOrder.entries.forEach { order ->
+                    val selected = sortOrder == order
+                    val shortLabel = when (order) {
+                        FileSortOrder.DATE_DESC -> "Newest"
+                        FileSortOrder.NAME_ASC -> "Name"
+                        FileSortOrder.SIZE_DESC -> "Size"
+                        FileSortOrder.TYPE -> "Type"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                when {
+                                    selected && ext.isDark -> BrandVolt
+                                    selected -> Color(0xFF0F172A)
+                                    else -> colors.surface
+                                }
+                            )
+                            .border(1.dp, if (selected) Color.Transparent else ext.cardBorder, RoundedCornerShape(10.dp))
+                            .clickable { sortOrder = order }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = shortLabel,
+                            color = when {
+                                selected && ext.isDark -> BrandVoltDarkText
+                                selected -> Color.White
+                                else -> colors.onSurface
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 110.dp)
-        ) {
-            items(sorted, key = { it.id }) { doc ->
-                DocumentListRow(
-                    doc = doc,
-                    onClick = { onOpenDoc(doc) },
-                    onShare = { onShareDoc(doc) },
-                    onRename = { newName -> onRenameDoc(doc, newName) },
-                    onDelete = { onDeleteDoc(doc) }
-                )
+        if (sorted.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface)
+                            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = ext.subtleValueText,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = if (query.isBlank()) "No files yet" else "No matches found",
+                        color = colors.onBackground,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (query.isBlank()) "Scanned PDFs and opened files appear here."
+                        else "Try another file name or extension.",
+                        color = ext.subtleValueText,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
+            ) {
+                items(sorted, key = { it.id }) { doc ->
+                    DocumentListRow(
+                        doc = doc,
+                        onClick = { onOpenDoc(doc) },
+                        onShare = { onShareDoc(doc) },
+                        onRename = { newName -> onRenameDoc(doc, newName) },
+                        onDelete = { onDeleteDoc(doc) }
+                    )
+                }
             }
         }
     }
@@ -482,181 +647,224 @@ fun SettingsScreen(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(colors.background),
-        contentPadding = PaddingValues(bottom = 110.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
     ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-            ) {
-                Text("Settings", color = colors.onBackground, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("F Suite v${BuildConfig.VERSION_NAME}  •  Ad-free Suite", color = ext.subtleValueText, fontSize = 12.sp)
-            }
+        // Solid pinned header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.background)
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = "Settings",
+                color = colors.onBackground,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp
+            )
+            Text(
+                text = "F-Suite v${BuildConfig.VERSION_NAME}",
+                color = ext.subtleValueText,
+                fontSize = 12.5.sp
+            )
         }
 
-        item {
-            SectionTitle("Appearance")
-            SettingsCard {
-                SettingsToggleRow(
-                    title = "Dark Mode",
-                    subtitle = "Official My GPS Camera obsidian + Volt palette",
-                    checked = settings.themeMode == AppThemeMode.DARK
-                ) { isDark ->
-                    onUpdateSettings { it.copy(themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT) }
-                }
-            }
-        }
-
-        item {
-            SectionTitle("Auto-Scan Camera Engine")
-            SettingsCard {
-                SettingsToggleRow(
-                    title = "Auto-Scan & Auto-Capture",
-                    subtitle = "Automatically detect page edges and snap when steady",
-                    checked = settings.autoScanEnabled
-                ) { v -> onUpdateSettings { it.copy(autoScanEnabled = v) } }
-                HorizontalDivider(color = ext.dividerColor)
-                SettingsToggleRow(
-                    title = "HDR Boost",
-                    subtitle = "Use vendor HDR / AUTO extension when supported",
-                    checked = settings.hdrBoostEnabled
-                ) { v -> onUpdateSettings { it.copy(hdrBoostEnabled = v) } }
-                HorizontalDivider(color = ext.dividerColor)
-                SettingsToggleRow(
-                    title = "Optical Stabilization (OIS)",
-                    subtitle = "Reduces blur when scanning handheld documents",
-                    checked = settings.oisEnabled
-                ) { v -> onUpdateSettings { it.copy(oisEnabled = v) } }
-                HorizontalDivider(color = ext.dividerColor)
-                SettingsToggleRow(
-                    title = "Alignment Grid",
-                    subtitle = "Show 3×3 composition guide in scanner",
-                    checked = settings.showGridOverlay
-                ) { v -> onUpdateSettings { it.copy(showGridOverlay = v) } }
-                HorizontalDivider(color = ext.dividerColor)
-                SettingsToggleRow(
-                    title = "Haptic Feedback",
-                    subtitle = "Subtle vibration when a page is captured",
-                    checked = settings.hapticFeedback
-                ) { v -> onUpdateSettings { it.copy(hapticFeedback = v) } }
-            }
-        }
-
-        item {
-            SectionTitle("Defaults")
-            SettingsCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Default Scan Filter", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ScanFilter.entries) { f ->
-                            val selected = settings.defaultFilter == f
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) BrandVolt else colors.surfaceVariant)
-                                    .clickable { onUpdateSettings { it.copy(defaultFilter = f) } }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = f.shortLabel,
-                                    color = if (selected) BrandVoltDarkText else colors.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Default PDF Page Size", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PdfPageSize.entries.forEach { sz ->
-                            val selected = settings.defaultPageSize == sz
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) BrandVolt else colors.surfaceVariant)
-                                    .clickable { onUpdateSettings { it.copy(defaultPageSize = sz) } }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = sz.label,
-                                    color = if (selected) BrandVoltDarkText else colors.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Capture Quality", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CameraQuality.entries.forEach { q ->
-                            val selected = settings.cameraQuality == q
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) BrandVolt else colors.surfaceVariant)
-                                    .clickable { onUpdateSettings { it.copy(cameraQuality = q) } }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = q.label.substringBefore(" "),
-                                    color = if (selected) BrandVoltDarkText else colors.onSurface,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            item {
+                SectionTitle("Appearance")
+                SettingsCard {
+                    SettingsToggleRow(
+                        title = "Dark mode",
+                        subtitle = "Switch between light and dark themes",
+                        checked = settings.themeMode == AppThemeMode.DARK
+                    ) { isDark ->
+                        onUpdateSettings { it.copy(themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT) }
                     }
                 }
             }
-        }
 
-        item {
-            SectionTitle("Updates & OTA")
-            SettingsCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !isCheckingUpdate) { onCheckUpdates() }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(BrandVolt.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+            item {
+                SectionTitle("Scanner")
+                SettingsCard {
+                    SettingsToggleRow(
+                        title = "Auto-scan",
+                        subtitle = "Detect page edges and snap when steady",
+                        checked = settings.autoScanEnabled
+                    ) { v -> onUpdateSettings { it.copy(autoScanEnabled = v) } }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsToggleRow(
+                        title = "HDR boost",
+                        subtitle = "Cleaner text in bright or uneven light",
+                        checked = settings.hdrBoostEnabled
+                    ) { v -> onUpdateSettings { it.copy(hdrBoostEnabled = v) } }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsToggleRow(
+                        title = "Stabilization",
+                        subtitle = "Sharper scans when shooting handheld",
+                        checked = settings.oisEnabled
+                    ) { v -> onUpdateSettings { it.copy(oisEnabled = v) } }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsToggleRow(
+                        title = "Grid guide",
+                        subtitle = "Show a subtle alignment grid on camera",
+                        checked = settings.showGridOverlay
+                    ) { v -> onUpdateSettings { it.copy(showGridOverlay = v) } }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsToggleRow(
+                        title = "Vibration",
+                        subtitle = "Light haptic tap when a page is saved",
+                        checked = settings.hapticFeedback
+                    ) { v -> onUpdateSettings { it.copy(hapticFeedback = v) } }
+                }
+            }
+
+            item {
+                SectionTitle("Defaults")
+                SettingsCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Outlined.SystemUpdate, null, tint = BrandVolt, modifier = Modifier.size(20.dp))
+                        Text("Scan filter", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ScanFilter.entries.forEach { f ->
+                                val selected = settings.defaultFilter == f
+                                SegmentedChip(
+                                    label = f.shortLabel,
+                                    selected = selected,
+                                    isDark = ext.isDark,
+                                    modifier = Modifier.weight(1f)
+                                ) { onUpdateSettings { it.copy(defaultFilter = f) } }
+                            }
+                        }
+
+                        Spacer(Modifier.height(2.dp))
+                        Text("PDF page size", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PdfPageSize.entries.forEach { sz ->
+                                SegmentedChip(
+                                    label = if (sz == PdfPageSize.FIT_IMAGE) "Fit" else sz.label,
+                                    selected = settings.defaultPageSize == sz,
+                                    isDark = ext.isDark,
+                                    modifier = Modifier.weight(1f)
+                                ) { onUpdateSettings { it.copy(defaultPageSize = sz) } }
+                            }
+                        }
+
+                        Spacer(Modifier.height(2.dp))
+                        Text("Camera quality", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CameraQuality.entries.forEach { q ->
+                                SegmentedChip(
+                                    label = q.label.substringBefore(" "),
+                                    selected = settings.cameraQuality == q,
+                                    isDark = ext.isDark,
+                                    modifier = Modifier.weight(1f)
+                                ) { onUpdateSettings { it.copy(cameraQuality = q) } }
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isCheckingUpdate) "Checking GitHub..." else "Check for Updates",
-                            color = colors.onSurface,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = updateStatusMessage ?: "Auto-syncs with GitHub Releases (v${BuildConfig.VERSION_NAME})",
-                            color = ext.subtleValueText,
-                            fontSize = 12.sp
-                        )
+                }
+            }
+
+            item {
+                SectionTitle("Updates")
+                SettingsCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isCheckingUpdate) { onCheckUpdates() }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (ext.isDark) BrandVolt.copy(alpha = 0.14f) else Color(0xFF0F172A)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SystemUpdate,
+                                contentDescription = null,
+                                tint = BrandVolt,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isCheckingUpdate) "Checking for updates..." else "Check for updates",
+                                color = colors.onSurface,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = updateStatusMessage ?: "Version ${BuildConfig.VERSION_NAME} • Up to date",
+                                color = ext.subtleValueText,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SegmentedChip(
+    label: String,
+    selected: Boolean,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    selected && isDark -> BrandVolt
+                    selected -> Color(0xFF0F172A)
+                    else -> colors.surfaceVariant
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = when {
+                selected && isDark -> BrandVoltDarkText
+                selected -> Color.White
+                else -> colors.onSurface
+            },
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -672,24 +880,31 @@ private fun QuickTypeCard(
     val ext = LocalExtendedColors.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 13.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(accent.copy(alpha = 0.14f)),
+                .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = colors.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -726,14 +941,16 @@ private fun DocumentListRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(11.dp))
-                .background(doc.category.accent.copy(alpha = 0.14f)),
+                .background(doc.category.accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = doc.category.badge.take(4),
                 color = doc.category.accent,
                 fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -741,7 +958,7 @@ private fun DocumentListRow(
             Text(
                 text = doc.name,
                 color = colors.onSurface,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -755,7 +972,8 @@ private fun DocumentListRow(
                     if (doc.isInternalScan) append("  •  Scan")
                 },
                 color = ext.subtleValueText,
-                fontSize = 11.sp
+                fontSize = 11.5.sp,
+                maxLines = 1
             )
         }
         Box {
@@ -776,7 +994,7 @@ private fun DocumentListRow(
                     )
                 }
                 DropdownMenuItem(
-                    text = { Text(if (doc.isInternalScan) "Delete" else "Remove from recents") },
+                    text = { Text(if (doc.isInternalScan) "Delete" else "Remove") },
                     leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
                     onClick = { menuOpen = false; onDelete() }
                 )
@@ -794,17 +1012,14 @@ private fun DocumentListRow(
                     value = renameDraft,
                     onValueChange = { renameDraft = it },
                     singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BrandVolt)
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A))
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        renameOpen = false
-                        onRename(renameDraft)
-                    },
+                    onClick = { renameOpen = false; onRename(renameDraft) },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
-                ) { Text("Rename", fontWeight = FontWeight.Bold) }
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { renameOpen = false }) { Text("Cancel", color = ext.subtleValueText) }
@@ -817,11 +1032,10 @@ private fun DocumentListRow(
 private fun SectionTitle(text: String) {
     val ext = LocalExtendedColors.current
     Text(
-        text = text.uppercase(Locale.US),
+        text = text,
         color = ext.subtleValueText,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 8.dp)
     )
 }
@@ -855,21 +1069,21 @@ private fun SettingsToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = ext.subtleValueText, fontSize = 11.5.sp, lineHeight = 15.sp)
+            Text(subtitle, color = ext.subtleValueText, fontSize = 12.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = ext.switchCheckedTrack,
-                checkedThumbColor = ext.switchCheckedThumb
+                checkedTrackColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                checkedThumbColor = if (ext.isDark) BrandVoltDarkText else BrandVolt
             )
         )
     }
