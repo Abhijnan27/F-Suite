@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.3.1",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.3.1/F-Suite.apk",
-  "sizeBytes": 3140119,
-  "releaseNotes": "Added simple update notifications: \"New update is available\" with a one-tap \"Update Now\" button, plus quiet periodic background checks every 6 hours."
+  "versionCode": 7,
+  "versionName": "1.4.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.4.0/F-Suite.apk",
+  "sizeBytes": 3172887,
+  "releaseNotes": "Natural zero-brightening scans by default (ML Kit SCANNER_MODE_BASE keeps 100% original subtle color, ruled lines & handwriting with zero washout), optional Enhanced mode in Settings, and a rebuilt instant-response pinch-and-pan PDF viewer with Page view / Scroll view toggle."
 }

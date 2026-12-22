@@ -46,11 +46,17 @@ enum class FileSortOrder(val label: String) {
     TYPE("Type")
 }
 
+enum class ScanLook(val label: String) {
+    NATURAL("Natural"),
+    ENHANCED("Enhanced")
+}
+
 data class FSuiteSettings(
     val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val autoScanEnabled: Boolean = true,
     val autoCaptureDelayMs: Int = 1100,
-    val defaultFilter: ScanFilter = ScanFilter.MAGIC_COLOR,
+    val scanLook: ScanLook = ScanLook.NATURAL,
+    val defaultFilter: ScanFilter = ScanFilter.ORIGINAL,
     val defaultPageSize: PdfPageSize = PdfPageSize.A4,
     val cameraQuality: CameraQuality = CameraQuality.HIGH,
     val hdrBoostEnabled: Boolean = true,
@@ -70,7 +76,8 @@ class AppSettingsRepository(context: Context) {
         themeMode = enumByName(prefs.getString("theme_mode_v2", null), AppThemeMode.LIGHT),
         autoScanEnabled = prefs.getBoolean("auto_scan_enabled", true),
         autoCaptureDelayMs = prefs.getInt("auto_capture_delay_ms", 1100).coerceIn(600, 2200),
-        defaultFilter = enumByName(prefs.getString("default_filter", null), ScanFilter.MAGIC_COLOR),
+        scanLook = enumByName(prefs.getString("scan_look_v1", null), ScanLook.NATURAL),
+        defaultFilter = enumByName(prefs.getString("default_filter_v2", null), ScanFilter.ORIGINAL),
         defaultPageSize = enumByName(prefs.getString("default_page_size", null), PdfPageSize.A4),
         cameraQuality = enumByName(prefs.getString("camera_quality", null), CameraQuality.HIGH),
         hdrBoostEnabled = prefs.getBoolean("hdr_boost", true),
@@ -86,7 +93,8 @@ class AppSettingsRepository(context: Context) {
             .putString("theme_mode_v2", next.themeMode.name)
             .putBoolean("auto_scan_enabled", next.autoScanEnabled)
             .putInt("auto_capture_delay_ms", next.autoCaptureDelayMs)
-            .putString("default_filter", next.defaultFilter.name)
+            .putString("scan_look_v1", next.scanLook.name)
+            .putString("default_filter_v2", next.defaultFilter.name)
             .putString("default_page_size", next.defaultPageSize.name)
             .putString("camera_quality", next.cameraQuality.name)
             .putBoolean("hdr_boost", next.hdrBoostEnabled)

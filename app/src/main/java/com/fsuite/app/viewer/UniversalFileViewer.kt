@@ -20,6 +20,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -276,10 +280,12 @@ private fun PdfDocumentViewer(file: File) {
     var pageCount by remember { mutableIntStateOf(0) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var fd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
-    val pageZooms = remember { androidx.compose.runtime.mutableStateMapOf<Int, PdfPageZoomState>() }
     var errorText by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
+    var isSinglePageMode by remember { mutableStateOf(true) }
     var currentPageIdx by remember { mutableIntStateOf(0) }
+
+    // Per-page independent zoom state
+    val pageZooms = remember { androidx.compose.runtime.mutableStateMapOf<Int, PdfPageZoomState>() }
 
     DisposableEffect(file.absolutePath) {
         try {
@@ -299,10 +305,6 @@ private fun PdfDocumentViewer(file: File) {
         }
     }
 
-    LaunchedEffect(listState.firstVisibleItemIndex) {
-        currentPageIdx = listState.firstVisibleItemIndex
-    }
-
     if (errorText != null) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(errorText ?: "", color = colors.error, fontSize = 14.sp)
@@ -311,102 +313,137 @@ private fun PdfDocumentViewer(file: File) {
     }
 
     val activeRenderer = renderer ?: return
+    if (pageCount <= 0) return
+
+    val pagerState = rememberPagerState(initialPage = currentPageIdx.coerceIn(0, pageCount - 1)) { pageCount }
+    val listState = rememberLazyListState()
     val activeZoom = pageZooms[currentPageIdx] ?: PdfPageZoomState()
 
-    Box(modifier = Modifier.fillMaxSize().background(if (ext.isDark) Color(0xFF07080B) else Color(0xFFE2E6EC))) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(count = pageCount, key = { it }) { index ->
+    LaunchedEffect(pagerState.currentPage, isSinglePageMode) {
+        if (isSinglePageMode) currentPageIdx = pagerState.currentPage
+    }
+    LaunchedEffect(listState.firstVisibleItemIndex, isSinglePageMode) {
+        if (!isSinglePageMode) currentPageIdx = listState.firstVisibleItemIndex
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (ext.isDark) Color(0xFF07080B) else Color(0xFFE2E6EC))
+    ) {
+        if (isSinglePageMode) {
+            // Instant-response fullscreen single-page pager with zero scroll conflict when pinching/panning!
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = activeZoom.scale <= 1.03f,
+                modifier = Modifier.fillMaxSize()
+            ) { index ->
                 val state = pageZooms[index] ?: PdfPageZoomState()
-                PdfPageCard(
+                ZoomablePdfPage(
                     renderer = activeRenderer,
                     pageIndex = index,
                     zoomState = state,
-                    onZoomChange = { next ->
-                        currentPageIdx = index
-                        pageZooms[index] = next
-                    }
+                    onZoomChange = { next -> pageZooms[index] = next }
                 )
             }
-            item { Spacer(Modifier.height(64.dp)) }
+        } else {
+            // Continuous vertical overview — tap any page to open crisp fullscreen zoom!
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(count = pageCount, key = { it }) { index ->
+                    PdfOverviewCard(
+                        renderer = activeRenderer,
+                        pageIndex = index,
+                        onTap = {
+                            currentPageIdx = index
+                            isSinglePageMode = true
+                        }
+                    )
+                }
+                item { Spacer(Modifier.height(74.dp)) }
+            }
         }
 
-        // Floating page indicator + reset for zoomed page
-        if (pageCount > 0) {
-            Surface(
+        // Crisp floating bottom control bar
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            shape = RoundedCornerShape(999.dp),
+            color = colors.surface.copy(alpha = 0.96f),
+            tonalElevation = 6.dp
+        ) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 14.dp),
-                shape = RoundedCornerShape(999.dp),
-                color = colors.surface.copy(alpha = 0.96f),
-                tonalElevation = 6.dp
+                    .border(1.dp, ext.cardBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Page ${currentPageIdx + 1} / $pageCount",
-                        color = colors.onSurface,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (activeZoom.scale > 1.05f) {
-                        Text(
-                            text = "${(activeZoom.scale * 100).toInt()}%  •  Reset",
-                            color = ext.accentInteractive,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                pageZooms[currentPageIdx] = PdfPageZoomState()
-                            }
-                        )
+                Text(
+                    text = "Page ${currentPageIdx + 1} / $pageCount",
+                    color = colors.onSurface,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isSinglePageMode) "Scroll view" else "Page view",
+                    color = ext.accentInteractive,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        pageZooms.clear()
+                        isSinglePageMode = !isSinglePageMode
                     }
+                )
+                if (activeZoom.scale > 1.05f) {
+                    Text(
+                        text = "${(activeZoom.scale * 100).toInt()}% • Reset",
+                        color = BrandVolt,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            pageZooms[currentPageIdx] = PdfPageZoomState()
+                        }
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PdfPageCard(
+private fun ZoomablePdfPage(
     renderer: PdfRenderer,
     pageIndex: Int,
     zoomState: PdfPageZoomState,
     onZoomChange: (PdfPageZoomState) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
-    var aspect by remember(pageIndex) { mutableFloatStateOf(0.707f) }
 
     LaunchedEffect(renderer, pageIndex) {
         withContext(Dispatchers.IO) {
-            val bmp = try {
+            bitmap = try {
                 synchronized(renderer) {
                     val page = renderer.openPage(pageIndex)
                     page.use { p ->
                         val ratio = p.width.toFloat() / p.height.coerceAtLeast(1)
-                        val targetW = 1440
-                        val targetH = (targetW / ratio).toInt().coerceIn(200, 2600)
-                        val b = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                        b.eraseColor(AndroidColor.WHITE)
-                        p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        b to ratio
+                        val targetW = 1600
+                        val targetH = (targetW / ratio).toInt().coerceIn(240, 2800)
+                        Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { b ->
+                            b.eraseColor(AndroidColor.WHITE)
+                            p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
                     }
                 }
             } catch (_: Exception) {
                 null
-            }
-            if (bmp != null) {
-                aspect = bmp.second
-                bitmap = bmp.first
             }
         }
     }
@@ -418,44 +455,40 @@ private fun PdfPageCard(
         }
     }
 
-    // Outer clipped frame keeps zoomed image strictly inside THIS page card — never overlaps neighbors!
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val nextScale = (zoomState.scale * zoomChange).coerceIn(1f, 4.5f)
+        if (nextScale <= 1.02f) {
+            onZoomChange(PdfPageZoomState())
+        } else {
+            onZoomChange(
+                PdfPageZoomState(
+                    scale = nextScale,
+                    offsetX = (zoomState.offsetX + panChange.x).coerceIn(-1600f, 1600f),
+                    offsetY = (zoomState.offsetY + panChange.y).coerceIn(-2200f, 2200f)
+                )
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(aspect)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.White)
-            .pointerInput(pageIndex) {
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+            .pointerInput(pageIndex, zoomState.scale) {
                 detectTapGestures(
                     onDoubleTap = {
                         if (zoomState.scale > 1.05f) {
                             onZoomChange(PdfPageZoomState())
                         } else {
-                            onZoomChange(PdfPageZoomState(scale = 2.2f))
+                            onZoomChange(PdfPageZoomState(scale = 2.4f))
                         }
                     }
                 )
             }
-            .pointerInput(pageIndex) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    if (zoom != 1f || zoomState.scale > 1.02f) {
-                        val nextScale = (zoomState.scale * zoom).coerceIn(1f, 3.8f)
-                        if (nextScale <= 1.02f) {
-                            onZoomChange(PdfPageZoomState())
-                        } else {
-                            val maxX = (size.width * (nextScale - 1f)) * 0.5f
-                            val maxY = (size.height * (nextScale - 1f)) * 0.5f
-                            onZoomChange(
-                                PdfPageZoomState(
-                                    scale = nextScale,
-                                    offsetX = (zoomState.offsetX + pan.x).coerceIn(-maxX, maxX),
-                                    offsetY = (zoomState.offsetY + pan.y).coerceIn(-maxY, maxY)
-                                )
-                            )
-                        }
-                    }
-                }
-            },
+            .transformable(
+                state = transformState,
+                canPan = { zoomState.scale > 1.03f }
+            ),
         contentAlignment = Alignment.Center
     ) {
         val b = bitmap
@@ -463,6 +496,7 @@ private fun PdfPageCard(
             Image(
                 bitmap = b.asImageBitmap(),
                 contentDescription = "PDF Page ${pageIndex + 1}",
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -470,7 +504,76 @@ private fun PdfPageCard(
                         scaleY = zoomState.scale
                         translationX = zoomState.offsetX
                         translationY = zoomState.offsetY
-                    },
+                    }
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White)
+            )
+        } else {
+            CircularProgressIndicator(
+                color = BrandVolt,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PdfOverviewCard(
+    renderer: PdfRenderer,
+    pageIndex: Int,
+    onTap: () -> Unit
+) {
+    var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var aspect by remember(pageIndex) { mutableFloatStateOf(0.707f) }
+
+    LaunchedEffect(renderer, pageIndex) {
+        withContext(Dispatchers.IO) {
+            val result = try {
+                synchronized(renderer) {
+                    val page = renderer.openPage(pageIndex)
+                    page.use { p ->
+                        val ratio = p.width.toFloat() / p.height.coerceAtLeast(1)
+                        val targetW = 1100
+                        val targetH = (targetW / ratio).toInt().coerceIn(200, 2000)
+                        val b = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        b.eraseColor(AndroidColor.WHITE)
+                        p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        b to ratio
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (result != null) {
+                aspect = result.second
+                bitmap = result.first
+            }
+        }
+    }
+
+    DisposableEffect(pageIndex) {
+        onDispose {
+            bitmap?.recycle()
+            bitmap = null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspect)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .clickable(onClick = onTap),
+        contentAlignment = Alignment.Center
+    ) {
+        val b = bitmap
+        if (b != null && !b.isRecycled) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = "PDF Page ${pageIndex + 1}",
+                modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit
             )
         } else {

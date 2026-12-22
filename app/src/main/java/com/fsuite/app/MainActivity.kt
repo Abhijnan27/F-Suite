@@ -79,6 +79,7 @@ import com.fsuite.app.data.AppThemeMode
 import com.fsuite.app.data.AppSettingsRepository
 import com.fsuite.app.data.DocumentRepository
 import com.fsuite.app.data.PdfPageSize
+import com.fsuite.app.data.ScanLook
 import com.fsuite.app.model.DocItem
 import com.fsuite.app.scanner.DocQuad
 import com.fsuite.app.scanner.DocumentEdgeDetector
@@ -262,11 +263,15 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 try {
+                    val mode = when (settings.scanLook) {
+                        ScanLook.NATURAL -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
+                        ScanLook.ENHANCED -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
+                    }
                     val options = GmsDocumentScannerOptions.Builder()
                         .setGalleryImportAllowed(true)
                         .setPageLimit(50)
                         .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                        .setScannerMode(mode)
                         .build()
                     val scanner = GmsDocumentScanning.getClient(options)
                     scanner.getStartScanIntent(activity)

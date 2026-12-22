@@ -72,6 +72,7 @@ import com.fsuite.app.data.FSuiteSettings
 import com.fsuite.app.data.FileSortOrder
 import com.fsuite.app.data.PdfPageSize
 import com.fsuite.app.data.ScanFilter
+import com.fsuite.app.data.ScanLook
 import com.fsuite.app.model.DocCategory
 import com.fsuite.app.model.DocItem
 import com.fsuite.app.ui.theme.BrandVolt
@@ -749,6 +750,29 @@ fun SettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Text("Scan look", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = if (settings.scanLook == ScanLook.NATURAL)
+                                "Natural keeps 100% original color with zero auto-brightening."
+                            else "Enhanced removes shadows and brightens paper.",
+                            color = ext.subtleValueText,
+                            fontSize = 11.5.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ScanLook.entries.forEach { look ->
+                                SegmentedChip(
+                                    label = look.label,
+                                    selected = settings.scanLook == look,
+                                    isDark = ext.isDark,
+                                    modifier = Modifier.weight(1f)
+                                ) { onUpdateSettings { it.copy(scanLook = look) } }
+                            }
+                        }
+
+                        Spacer(Modifier.height(2.dp))
                         Text("Scan filter", color = colors.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
