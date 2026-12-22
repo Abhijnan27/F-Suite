@@ -1,7 +1,7 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.1.0/F-Suite.apk",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "apkUrl": "https://github.com/Abhijnan27/F-Suite/releases/download/v1.2.0/F-Suite.apk",
   "sizeBytes": 2771139,
-  "releaseNotes": "New geometric F-Suite logo, Light mode by default, fixed bottom bar and header layout, and cleaner copy across Home, Files, and Settings."
+  "releaseNotes": "Major auto-scan engine upgrade: rock-solid Otsu + connected-component page detection with 3-frame lock-on stabilizer, exact screen-to-sensor outline alignment, no blinding white capture flash, and ink-preserving Magic Color & handwriting-safe Auto B&W filters so text never washes out."
 }

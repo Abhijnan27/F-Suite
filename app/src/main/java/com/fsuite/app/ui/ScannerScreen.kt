@@ -87,6 +87,7 @@ import com.fsuite.app.data.ScanMode
 import com.fsuite.app.scanner.DocQuad
 import com.fsuite.app.scanner.DocumentEdgeDetector
 import com.fsuite.app.scanner.DocumentProcessor
+import com.fsuite.app.scanner.QuadStabilizer
 import com.fsuite.app.scanner.ScannedPage
 import com.fsuite.app.scanner.ScannerCameraController
 import com.fsuite.app.scanner.ScannerHardwareInfo
@@ -124,13 +125,14 @@ fun ScannerScreen(
     var maxZoom by remember { mutableFloatStateOf(4f) }
     var currentZoom by remember { mutableFloatStateOf(1f) }
 
-    // Live edge detection & auto-capture state machine
+    // Live edge detection & rock-solid stabilized auto-capture state machine
+    val stabilizer = remember { QuadStabilizer(confirmFramesRequired = 3, maxDroppedFrames = 5, deadzoneThreshold = 0.012f) }
     var smoothedQuad by remember { mutableStateOf<DocQuad?>(null) }
     var stableSinceMs by remember { mutableLongStateOf(0L) }
     var lastQuadRef by remember { mutableStateOf<DocQuad?>(null) }
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
     var isCapturing by remember { mutableStateOf(false) }
-    var flashFeedback by remember { mutableStateOf(false) }
+    var capturePulse by remember { mutableStateOf(false) }
     var lastCaptureTimeMs by remember { mutableLongStateOf(0L) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var statusText by remember { mutableStateOf("Align document in frame") }
@@ -162,11 +164,11 @@ fun ScannerScreen(
         }
     }
 
-    // Auto-clear shutter flash feedback
-    LaunchedEffect(flashFeedback) {
-        if (flashFeedback) {
-            delay(140)
-            flashFeedback = false
+    // Auto-clear subtle capture confirmation pulse (zero blinding white flash)
+    LaunchedEffect(capturePulse) {
+        if (capturePulse) {
+            delay(180)
+            capturePulse = false
         }
     }
 
@@ -191,11 +193,11 @@ fun ScannerScreen(
         stabilityProgress = 0f
         stableSinceMs = 0L
         statusText = "Capturing..."
-        flashFeedback = true
+        capturePulse = true
         vibrate(40)
 
         controller.capturePage(
-            onCaptureStarted = { flashFeedback = true },
+            onCaptureStarted = { capturePulse = true },
             onCaptured = { frame ->
                 scope.launch {
                     val newPage = withContext(Dispatchers.IO) {
@@ -216,9 +218,12 @@ fun ScannerScreen(
                     onPageCaptured(newPage)
                     lastCaptureTimeMs = System.currentTimeMillis()
                     isCapturing = false
-                    delay(650) // brief cooldown so user can turn page
+                    stabilizer.reset()
+                    smoothedQuad = null
+                    lastQuadRef = null
+                    delay(750) // clean cooldown so user can turn page without accidental double-snap
                     controller.setAnalysisPaused(false)
-                    statusText = if (autoScan) "Looking for next page..." else "Tap shutter to capture"
+                    statusText = if (autoScan) "Ready for next page" else "Tap shutter to capture"
                 }
             },
             onError = { msg ->
@@ -288,33 +293,32 @@ fun ScannerScreen(
                         oisEnabled = settings.oisEnabled,
                         onQuadDetected = { detected ->
                             if (isCapturing) return@bindScanner
-                            if (detected != null) {
-                                val next = smoothedQuad?.let { DocQuad.lerp(it, detected, 0.38f) } ?: detected
-                                smoothedQuad = next
+                            val stableQuad = stabilizer.update(detected)
+                            smoothedQuad = stableQuad
+                            if (stableQuad != null) {
                                 val now = System.currentTimeMillis()
-                                val cooledDown = now - lastCaptureTimeMs > 1600L
-                                if (autoScan && cooledDown && detected.confidence >= 0.55f) {
+                                val cooledDown = now - lastCaptureTimeMs > 1800L
+                                if (autoScan && cooledDown && stableQuad.confidence >= 0.65f) {
                                     val prev = lastQuadRef
-                                    if (prev == null || prev.maxCornerDelta(next) > 0.042f) {
-                                        lastQuadRef = next
+                                    if (prev == null || prev.avgCornerDelta(stableQuad) > 0.024f) {
+                                        lastQuadRef = stableQuad
                                         stableSinceMs = now
-                                        stabilityProgress = 0.08f
+                                        stabilityProgress = 0.06f
                                         statusText = "Hold steady..."
                                     } else {
                                         val elapsed = (now - stableSinceMs).coerceAtLeast(0L)
                                         val frac = (elapsed.toFloat() / settings.autoCaptureDelayMs.toFloat()).coerceIn(0f, 1f)
                                         stabilityProgress = frac
-                                        statusText = if (frac > 0.72f) "Auto-capturing..." else "Hold steady..."
+                                        statusText = if (frac > 0.72f) "Capturing..." else "Locked — hold steady"
                                         if (frac >= 1f) {
-                                            triggerCapture(next)
+                                            triggerCapture(stableQuad)
                                         }
                                     }
                                 } else {
                                     stabilityProgress = 0f
-                                    statusText = if (autoScan) "Document detected" else "Ready to scan"
+                                    statusText = if (autoScan) "Document locked" else "Ready to scan"
                                 }
                             } else {
-                                smoothedQuad = null
                                 lastQuadRef = null
                                 stableSinceMs = 0L
                                 stabilityProgress = 0f
@@ -356,10 +360,30 @@ fun ScannerScreen(
             }
 
             smoothedQuad?.let { q ->
-                val p1 = Offset(q.topLeft.x * w, q.topLeft.y * h)
-                val p2 = Offset(q.topRight.x * w, q.topRight.y * h)
-                val p3 = Offset(q.bottomRight.x * w, q.bottomRight.y * h)
-                val p4 = Offset(q.bottomLeft.x * w, q.bottomLeft.y * h)
+                // Map normalized sourceAspect (e.g. 4:3) coordinates accurately to FILL_CENTER canvas space
+                val viewAspect = w / h.coerceAtLeast(1f)
+                val srcAspect = q.sourceAspect.coerceAtLeast(0.1f)
+                val drawW: Float
+                val drawH: Float
+                if (srcAspect > viewAspect) {
+                    drawH = h
+                    drawW = h * srcAspect
+                } else {
+                    drawW = w
+                    drawH = w / srcAspect
+                }
+                val offsetX = (w - drawW) * 0.5f
+                val offsetY = (h - drawH) * 0.5f
+
+                fun mapPt(pt: android.graphics.PointF) = Offset(
+                    x = offsetX + pt.x * drawW,
+                    y = offsetY + pt.y * drawH
+                )
+
+                val p1 = mapPt(q.topLeft)
+                val p2 = mapPt(q.topRight)
+                val p3 = mapPt(q.bottomRight)
+                val p4 = mapPt(q.bottomLeft)
 
                 val poly = Path().apply {
                     moveTo(p1.x, p1.y)
@@ -368,14 +392,12 @@ fun ScannerScreen(
                     lineTo(p4.x, p4.y)
                     close()
                 }
-                // Subtle BrandVolt tint inside detected document
-                drawPath(poly, BrandVolt.copy(alpha = 0.10f + animatedProgress * 0.12f))
+                drawPath(poly, BrandVolt.copy(alpha = 0.08f + animatedProgress * 0.14f))
                 drawPath(
                     path = poly,
                     color = BrandVolt,
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
-                // Crisp corner dots
                 listOf(p1, p2, p3, p4).forEach { corner ->
                     drawCircle(BrandVolt, radius = 6.dp.toPx(), center = corner)
                     drawCircle(Color.Black, radius = 2.5.dp.toPx(), center = corner)
@@ -393,14 +415,18 @@ fun ScannerScreen(
             }
         }
 
-        // Shutter white flash feedback
+        // Subtle BrandVolt frame confirmation pulse (NO blinding white flash!)
         AnimatedVisibility(
-            visible = flashFeedback,
+            visible = capturePulse,
             enter = fadeIn(tween(40)),
-            exit = fadeOut(tween(140)),
+            exit = fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.65f)))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(5.dp, BrandVolt)
+            )
         }
 
         // Top controls bar

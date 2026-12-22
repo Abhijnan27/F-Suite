@@ -196,6 +196,13 @@ object DocumentProcessor {
         }
     }
 
+    /**
+     * Ink-preserving Magic Color enhancement:
+     * - Estimates local paper illumination using the 85th percentile (never fragile max pixel)
+     * - Gently lifts shadows without overexposing or washing out faint handwriting
+     * - Explicitly DARKENS & sharpens pen, pencil, stamps, and printed text relative to paper
+     * - Zero harsh white blowout!
+     */
     private fun applyMagicColor(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
@@ -203,27 +210,28 @@ object DocumentProcessor {
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        // Estimate local paper illumination grid (downsampled ~24x24 max-percentile background map)
-        val gridW = 16
-        val gridH = 16
+        val gridW = 12
+        val gridH = 12
         val cellW = max(1, w / gridW)
         val cellH = max(1, h / gridH)
         val bgR = FloatArray(gridW * gridH)
         val bgG = FloatArray(gridW * gridH)
         val bgB = FloatArray(gridW * gridH)
+        val bgLum = FloatArray(gridW * gridH)
 
+        val sampleList = ArrayList<Int>(100)
         for (gy in 0 until gridH) {
             val y0 = gy * cellH
             val y1 = min(h, if (gy == gridH - 1) h else y0 + cellH)
             for (gx in 0 until gridW) {
                 val x0 = gx * cellW
                 val x1 = min(w, if (gx == gridW - 1) w else x0 + cellW)
-                // Estimate paper white using top-brightness pixels in cell (robust against shadows & ink)
-                val step = max(1, min(x1 - x0, y1 - y0) / 8)
-                var maxLum = 0
-                var bestR = 240
-                var bestG = 240
-                var bestB = 240
+                val step = max(1, min(x1 - x0, y1 - y0) / 9)
+                sampleList.clear()
+                var accR = 0L
+                var accG = 0L
+                var accB = 0L
+                var brightCnt = 0
                 for (y in y0 until y1 step step) {
                     val row = y * w
                     for (x in x0 until x1 step step) {
@@ -231,23 +239,44 @@ object DocumentProcessor {
                         val r = (p shr 16) and 0xFF
                         val g = (p shr 8) and 0xFF
                         val b = p and 0xFF
-                        val l = r * 30 + g * 59 + b * 11
-                        if (l > maxLum) {
-                            maxLum = l
-                            bestR = r
-                            bestG = g
-                            bestB = b
+                        val l = (r * 30 + g * 59 + b * 11) / 100
+                        sampleList.add(l)
+                    }
+                }
+                sampleList.sort()
+                val p85 = if (sampleList.isNotEmpty()) sampleList[(sampleList.size * 85 / 100).coerceAtMost(sampleList.lastIndex)] else 210
+                val p75 = if (sampleList.isNotEmpty()) sampleList[(sampleList.size * 75 / 100).coerceAtMost(sampleList.lastIndex)] else 195
+                for (y in y0 until y1 step step) {
+                    val row = y * w
+                    for (x in x0 until x1 step step) {
+                        val p = pixels[row + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        val l = (r * 30 + g * 59 + b * 11) / 100
+                        if (l >= p75 && l <= p85 + 12) {
+                            accR += r; accG += g; accB += b; brightCnt++
                         }
                     }
                 }
                 val idx = gy * gridW + gx
-                bgR[idx] = bestR.coerceAtLeast(110).toFloat()
-                bgG[idx] = bestG.coerceAtLeast(110).toFloat()
-                bgB[idx] = bestB.coerceAtLeast(110).toFloat()
+                val baseR = if (brightCnt > 0) accR.toFloat() / brightCnt else p85.toFloat()
+                val baseG = if (brightCnt > 0) accG.toFloat() / brightCnt else p85.toFloat()
+                val baseB = if (brightCnt > 0) accB.toFloat() / brightCnt else p85.toFloat()
+                // Conservative floor prevents dim areas from blowing out
+                bgR[idx] = baseR.coerceIn(135f, 255f)
+                bgG[idx] = baseG.coerceIn(135f, 255f)
+                bgB[idx] = baseB.coerceIn(135f, 255f)
+                bgLum[idx] = bgR[idx] * 0.299f + bgG[idx] * 0.587f + bgB[idx] * 0.114f
             }
         }
 
-        // Bilinear white-balance + shadow removal + gentle S-curve boost
+        // Smooth 3x3 illumination map to avoid blocky patches
+        val sR = smoothGrid(bgR, gridW, gridH)
+        val sG = smoothGrid(bgG, gridW, gridH)
+        val sB = smoothGrid(bgB, gridW, gridH)
+        val sLum = smoothGrid(bgLum, gridW, gridH)
+
         for (y in 0 until h) {
             val fy = (y.toFloat() / cellH - 0.5f).coerceIn(0f, (gridH - 1).toFloat())
             val gy0 = fy.toInt()
@@ -266,32 +295,42 @@ object DocumentProcessor {
                 val i01 = gy1 * gridW + gx0
                 val i11 = gy1 * gridW + gx1
 
-                val lr = lerp2(bgR[i00], bgR[i10], bgR[i01], bgR[i11], wx, wy)
-                val lg = lerp2(bgG[i00], bgG[i10], bgG[i01], bgG[i11], wx, wy)
-                val lb = lerp2(bgB[i00], bgB[i10], bgB[i01], bgB[i11], wx, wy)
+                val lr = lerp2(sR[i00], sR[i10], sR[i01], sR[i11], wx, wy)
+                val lg = lerp2(sG[i00], sG[i10], sG[i01], sG[i11], wx, wy)
+                val lb = lerp2(sB[i00], sB[i10], sB[i01], sB[i11], wx, wy)
+                val localPaperLum = lerp2(sLum[i00], sLum[i10], sLum[i01], sLum[i11], wx, wy)
 
                 val p = pixels[row + x]
-                val r = ((p shr 16) and 0xFF).toFloat()
-                val g = ((p shr 8) and 0xFF).toFloat()
-                val b = (p and 0xFF).toFloat()
+                val origR = ((p shr 16) and 0xFF).toFloat()
+                val origG = ((p shr 8) and 0xFF).toFloat()
+                val origB = (p and 0xFF).toFloat()
+                val origLum = origR * 0.299f + origG * 0.587f + origB * 0.114f
 
-                // Normalize relative to local paper color -> lifts shadows to pure white
-                var nr = (r / lr) * 255f
-                var ng = (g / lg) * 255f
-                var nb = (b / lb) * 255f
+                // Ratio relative to local paper surface: 1.0 = paper, < 0.88 = handwriting / ink / print!
+                val ratio = (origLum / localPaperLum.coerceAtLeast(1f)).coerceIn(0f, 1.3f)
 
-                // Push near-white paper pixels cleanly to 255, crisp up dark ink
-                val lum = (nr * 0.299f + ng * 0.587f + nb * 0.114f)
-                if (lum > 218f) {
-                    val push = ((lum - 218f) / 37f).coerceIn(0f, 1f)
-                    nr += (255f - nr) * push * 0.92f
-                    ng += (255f - ng) * push * 0.92f
-                    nb += (255f - nb) * push * 0.92f
-                } else {
-                    // Subtle contrast boost for ink & color clarity
-                    nr = (nr - 115f) * 1.18f + 115f
-                    ng = (ng - 115f) * 1.18f + 115f
-                    nb = (nb - 115f) * 1.18f + 115f
+                // Natural white-balanced paper target (off-white 246 instead of blinding clipped 255)
+                val normR = (origR / lr) * 246f
+                val normG = (origG / lg) * 246f
+                val normB = (origB / lb) * 246f
+
+                // Partial gentle lift: keeps document natural and NEVER washes out light ink
+                var nr = normR * 0.58f + origR * 0.42f
+                var ng = normG * 0.58f + origG * 0.42f
+                var nb = normB * 0.58f + origB * 0.42f
+
+                // Explicit ink-preservation curve: darken handwriting/pencil/text cleanly!
+                if (ratio < 0.90f) {
+                    val inkStrength = ((0.90f - ratio) / 0.55f).coerceIn(0f, 1f)
+                    val darken = 1f - inkStrength * 0.34f
+                    nr *= darken
+                    ng *= darken
+                    nb *= darken
+                    // Preserve & slightly enrich blue/red pen ink & stamps
+                    val avg = (nr + ng + nb) / 3f
+                    nr = avg + (nr - avg) * 1.18f
+                    ng = avg + (ng - avg) * 1.18f
+                    nb = avg + (nb - avg) * 1.18f
                 }
 
                 pixels[row + x] = Color.rgb(
@@ -306,6 +345,28 @@ object DocumentProcessor {
         return out
     }
 
+    private fun smoothGrid(src: FloatArray, gw: Int, gh: Int): FloatArray {
+        val out = FloatArray(src.size)
+        for (y in 0 until gh) {
+            for (x in 0 until gw) {
+                var sum = 0f
+                var cnt = 0
+                for (yy in max(0, y - 1)..min(gh - 1, y + 1)) {
+                    for (xx in max(0, x - 1)..min(gw - 1, x + 1)) {
+                        sum += src[yy * gw + xx]
+                        cnt++
+                    }
+                }
+                out[y * gw + x] = sum / cnt
+            }
+        }
+        return out
+    }
+
+    /**
+     * Handwriting-safe adaptive B&W (Bradley-Roth integral threshold tuned to keep
+     * pencil, light ballpoint pen, and small text crisp and dark without fading).
+     */
     private fun applyAdaptiveBw(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
@@ -321,7 +382,6 @@ object DocumentProcessor {
             lum[i] = (r * 30 + g * 59 + b * 11) / 100
         }
 
-        // Fast integral image for adaptive local thresholding (Bradley-Roth algorithm)
         val integral = LongArray((w + 1) * (h + 1))
         val iw = w + 1
         for (y in 0 until h) {
@@ -335,7 +395,7 @@ object DocumentProcessor {
             }
         }
 
-        val radius = max(12, min(w, h) / 28)
+        val radius = max(14, min(w, h) / 24)
         for (y in 0 until h) {
             val y1 = max(0, y - radius)
             val y2 = min(h - 1, y + radius)
@@ -350,13 +410,13 @@ object DocumentProcessor {
                     integral[y1 * iw + x1]
                 val localMean = sum.toFloat() / count
                 val v = lum[srcRow + x]
-                // Smooth crisp anti-aliased threshold around 88% of local mean
+                // Higher dark threshold keeps light pencil & thin pen strokes richly readable
                 val outVal = when {
-                    v < localMean * 0.80f -> 18
-                    v > localMean * 0.94f -> 255
+                    v < localMean * 0.84f -> 14
+                    v > localMean * 0.96f -> 252
                     else -> {
-                        val t = ((v - localMean * 0.80f) / (localMean * 0.14f)).coerceIn(0f, 1f)
-                        (18 + t * 237).toInt()
+                        val t = ((v - localMean * 0.84f) / (localMean * 0.12f)).coerceIn(0f, 1f)
+                        (14 + t * 238).toInt()
                     }
                 }
                 pixels[srcRow + x] = Color.rgb(outVal, outVal, outVal)
