@@ -235,79 +235,29 @@ fun HomeScreen(
                 },
             contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp)
         ) {
-            // Compact 4×2 Major Tools grid — zero clipping, generous breathing room, tight footprint
+            // Clean, ultra-readable 2×4 Major Tools grid — full crisp 13dp labels, compact height
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HomeMajorTile(
-                            label = "Create PDF",
-                            accent = WordAccent,
-                            icon = Icons.Outlined.PhotoLibrary,
-                            modifier = Modifier.weight(1f),
-                            onClick = onPhotosToPdf
-                        )
-                        HomeMajorTile(
-                            label = "Merge PDF",
-                            accent = SlidesAccent,
-                            icon = Icons.Outlined.MergeType,
-                            modifier = Modifier.weight(1f),
-                            onClick = onMergePdfs
-                        )
-                        HomeMajorTile(
-                            label = "Compress",
-                            accent = ExcelAccent,
-                            icon = Icons.Outlined.Compress,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onCompressPdf(null) }
-                        )
-                        HomeMajorTile(
-                            label = "Edit PDF",
-                            accent = PdfAccent,
-                            icon = Icons.Outlined.Edit,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onEditPdf(null) }
-                        )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        HomeMajorTile("Create PDF", Icons.Outlined.PhotoLibrary, WordAccent, Modifier.weight(1f), onPhotosToPdf)
+                        HomeMajorTile("Merge PDF", Icons.Outlined.MergeType, SlidesAccent, Modifier.weight(1f), onMergePdfs)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HomeMajorTile(
-                            label = "Word to PDF",
-                            accent = WordAccent,
-                            icon = Icons.Outlined.Description,
-                            modifier = Modifier.weight(1f),
-                            onClick = onWordToPdf
-                        )
-                        HomeMajorTile(
-                            label = "PPT to PDF",
-                            accent = SlidesAccent,
-                            icon = Icons.Outlined.Slideshow,
-                            modifier = Modifier.weight(1f),
-                            onClick = onPptToPdf
-                        )
-                        HomeMajorTile(
-                            label = "Excel to PDF",
-                            accent = ExcelAccent,
-                            icon = Icons.Outlined.TableChart,
-                            modifier = Modifier.weight(1f),
-                            onClick = onExcelToPdf
-                        )
-                        HomeMajorTile(
-                            label = "Sign PDF",
-                            accent = Color(0xFF6366F1),
-                            icon = Icons.Outlined.Draw,
-                            modifier = Modifier.weight(1f),
-                            onClick = onSignPdf
-                        )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        HomeMajorTile("Compress PDF", Icons.Outlined.Compress, ExcelAccent, Modifier.weight(1f)) { onCompressPdf(null) }
+                        HomeMajorTile("Edit PDF", Icons.Outlined.Edit, PdfAccent, Modifier.weight(1f)) { onEditPdf(null) }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        HomeMajorTile("Word to PDF", Icons.Outlined.Description, WordAccent, Modifier.weight(1f), onWordToPdf)
+                        HomeMajorTile("PPT to PDF", Icons.Outlined.Slideshow, SlidesAccent, Modifier.weight(1f), onPptToPdf)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        HomeMajorTile("Excel to PDF", Icons.Outlined.TableChart, ExcelAccent, Modifier.weight(1f), onExcelToPdf)
+                        HomeMajorTile("Sign PDF", Icons.Outlined.Draw, Color(0xFF6366F1), Modifier.weight(1f), onSignPdf)
                     }
                 }
             }
@@ -860,35 +810,35 @@ private fun HomeMajorTile(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Column(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(11.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(28.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(accent.copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, label, tint = accent, modifier = Modifier.size(16.dp))
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.width(9.dp))
         Text(
             text = label,
             color = colors.onSurface,
-            fontSize = with(density) { 9.5.dp.toSp() },
-            lineHeight = with(density) { 12.dp.toSp() },
+            fontSize = with(density) { 12.5.dp.toSp() },
+            lineHeight = with(density) { 16.dp.toSp() },
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.25).sp,
-            textAlign = TextAlign.Center,
+            letterSpacing = (-0.15).sp,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            modifier = Modifier.weight(1f)
         )
     }
 }
