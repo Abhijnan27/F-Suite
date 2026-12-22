@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -97,6 +98,7 @@ import com.fsuite.app.ui.theme.LocalExtendedColors
 import com.fsuite.app.update.AppUpdater
 import com.fsuite.app.update.UpdateCheckResult
 import com.fsuite.app.update.UpdateInfo
+import com.fsuite.app.update.UpdateNotifier
 import com.fsuite.app.viewer.UniversalFileViewerScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,6 +117,7 @@ private sealed interface ActiveScreen {
 class MainActivity : ComponentActivity() {
 
     private val incomingUri = mutableStateOf<Uri?>(null)
+    private val triggerUpdateFromNotification = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -279,6 +282,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val notifPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { }
+
+            // Request notification permission once on Android 13+ and schedule periodic background check
+            LaunchedEffect(Unit) {
+                UpdateNotifier.ensureChannel(context)
+                UpdateNotifier.schedulePeriodicCheck(context)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
             // Load vault & check for updates on launch AND whenever returning to foreground
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
@@ -287,14 +305,32 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             docRepo.refresh()
                             val update = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE)
-                            if (update != null && update.versionCode != dismissedVersionCode) {
-                                availableUpdate = update
+                            if (update != null) {
+                                UpdateNotifier.showUpdateNotification(context, update)
+                                if (update.versionCode != dismissedVersionCode || triggerUpdateFromNotification.value) {
+                                    triggerUpdateFromNotification.value = false
+                                    availableUpdate = update
+                                }
                             }
                         }
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Clear notification if user opens update dialog from notification tap
+            val fromNotif = triggerUpdateFromNotification.value
+            LaunchedEffect(fromNotif) {
+                if (fromNotif) {
+                    UpdateNotifier.cancel(context)
+                    dismissedVersionCode = -1
+                    val update = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE)
+                    if (update != null) {
+                        availableUpdate = update
+                    }
+                    triggerUpdateFromNotification.value = false
+                }
             }
 
             // Handle external ACTION_VIEW file opens
@@ -512,6 +548,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateNotifier.EXTRA_TRIGGER_UPDATE, false) == true) {
+            triggerUpdateFromNotification.value = true
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 incomingUri.value = uri
