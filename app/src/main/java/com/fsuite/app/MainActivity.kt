@@ -735,7 +735,7 @@ class MainActivity : ComponentActivity() {
                     // Merge PDFs Dialog (shows PDFs selected directly from phone storage)
                     if (showMergeDialog && pendingMergeDocs.isNotEmpty()) {
                         var mergeName by remember {
-                            mutableStateOf("Merged_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
+                            mutableStateOf("F-Suite_Merged_${SimpleDateFormat("yyyy-MM-dd_hh.mma", Locale.US).format(Date())}")
                         }
                         AlertDialog(
                             onDismissRequest = { if (!isToolBusy) showMergeDialog = false },

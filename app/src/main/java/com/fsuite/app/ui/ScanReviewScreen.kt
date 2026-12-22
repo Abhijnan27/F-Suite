@@ -165,7 +165,7 @@ fun ScanReviewScreen(
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var draftFileName by remember {
-        mutableStateOf("Scan_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
+        mutableStateOf("F-Suite_${SimpleDateFormat("yyyy-MM-dd_hh.mma", Locale.US).format(Date())}")
     }
     var selectedPageSize by remember { mutableStateOf(defaultPageSize) }
     val liveEraseStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
