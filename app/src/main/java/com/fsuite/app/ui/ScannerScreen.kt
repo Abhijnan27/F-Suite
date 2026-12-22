@@ -430,7 +430,7 @@ fun ScannerScreen(
             )
         }
 
-        // Clean minimal top controls bar (Flash & Torch only — X and Grid removed)
+        // Clean minimal top controls bar (single unified Flash control)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -440,18 +440,17 @@ fun ScannerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { flashMode = controller.toggleFlash() }) {
-                    val icon = when (flashMode) {
-                        ImageCapture.FLASH_MODE_AUTO -> Icons.Outlined.FlashAuto
-                        ImageCapture.FLASH_MODE_ON -> Icons.Outlined.FlashOn
-                        else -> Icons.Outlined.FlashOff
-                    }
-                    Icon(icon, "Flash", tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else BrandVoltSubtle)
+            IconButton(onClick = { flashMode = controller.toggleFlash() }) {
+                val icon = when (flashMode) {
+                    ImageCapture.FLASH_MODE_AUTO -> Icons.Outlined.FlashAuto
+                    ImageCapture.FLASH_MODE_ON -> Icons.Outlined.FlashOn
+                    else -> Icons.Outlined.FlashOff
                 }
-                IconButton(onClick = { torchOn = controller.toggleTorch() }) {
-                    Icon(Icons.Outlined.FlashlightOn, "Torch", tint = if (torchOn) BrandVoltSubtle else Color.White)
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = "Flash",
+                    tint = if (flashMode == ImageCapture.FLASH_MODE_OFF) Color.White else BrandVoltSubtle
+                )
             }
         }
 

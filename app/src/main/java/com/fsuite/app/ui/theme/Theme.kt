@@ -14,7 +14,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.fsuite.app.R
-import com.fsuite.app.data.AppThemeMode
 
 // Official colors directly inherited from My GPS Camera
 val BrandVolt = Color(0xFFB7F10B)
@@ -99,28 +98,28 @@ data class ExtendedColors(
 val LocalExtendedColors = staticCompositionLocalOf {
     ExtendedColors(
         isDark = true,
-        rowIconTint = Color(0xFFCBD5E1),
-        dividerColor = Color(0x0EFFFFFF),
-        cardBorder = Color(0x12FFFFFF),
-        subtleValueText = Color(0xFF8B95A5),
+        rowIconTint = Color(0xFFD4D4D8),
+        dividerColor = Color(0x16FFFFFF),
+        cardBorder = Color(0x18FFFFFF),
+        subtleValueText = Color(0xFF8E8E93),
         accentInteractive = BrandVolt,
-        switchCheckedTrack = Color(0xFFA7DC0B),
-        switchCheckedThumb = Color(0xFF090C03),
-        elevatedSurface = Color(0xFF171B24)
+        switchCheckedTrack = BrandVolt,
+        switchCheckedThumb = BrandVoltDarkText,
+        elevatedSurface = Color(0xFF141417)
     )
 }
 
 private val SubtleDarkScheme = darkColorScheme(
     primary = BrandVolt,
     onPrimary = BrandVoltDarkText,
-    secondary = Color(0xFFE2E8F0),
-    onSecondary = Color(0xFF0C0E12),
-    background = Color(0xFF0B0D11),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF12151B),
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = Color(0xFF1B1F28),
-    onSurfaceVariant = Color(0xFF8B95A5),
+    secondary = Color(0xFFE4E4E7),
+    onSecondary = Color(0xFF000000),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF4F4F5),
+    surface = Color(0xFF0C0C0E),
+    onSurface = Color(0xFFF4F4F5),
+    surfaceVariant = Color(0xFF18181B),
+    onSurfaceVariant = Color(0xFF8E8E93),
     error = Color(0xFFEF4444)
 )
 
@@ -140,14 +139,14 @@ private val SubtleLightScheme = lightColorScheme(
 
 private val DarkExtended = ExtendedColors(
     isDark = true,
-    rowIconTint = Color(0xFFCBD5E1),
-    dividerColor = Color(0x0EFFFFFF),
-    cardBorder = Color(0x12FFFFFF),
-    subtleValueText = Color(0xFF8B95A5),
+    rowIconTint = Color(0xFFD4D4D8),
+    dividerColor = Color(0x16FFFFFF),
+    cardBorder = Color(0x18FFFFFF),
+    subtleValueText = Color(0xFF8E8E93),
     accentInteractive = BrandVolt,
-    switchCheckedTrack = Color(0xFFA7DC0B),
-    switchCheckedThumb = Color(0xFF090C03),
-    elevatedSurface = Color(0xFF171B24)
+    switchCheckedTrack = BrandVolt,
+    switchCheckedThumb = BrandVoltDarkText,
+    elevatedSurface = Color(0xFF141417)
 )
 
 private val LightExtended = ExtendedColors(
@@ -164,17 +163,16 @@ private val LightExtended = ExtendedColors(
 
 @Composable
 fun FSuiteTheme(
-    themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val isDark = themeMode == AppThemeMode.DARK
-    val extended = if (isDark) DarkExtended else LightExtended
+    val extended = if (darkTheme) DarkExtended else LightExtended
 
     CompositionLocalProvider(
         LocalExtendedColors provides extended
     ) {
         MaterialTheme(
-            colorScheme = if (isDark) SubtleDarkScheme else SubtleLightScheme,
+            colorScheme = if (darkTheme) SubtleDarkScheme else SubtleLightScheme,
             typography = AppTypography,
             content = content
         )

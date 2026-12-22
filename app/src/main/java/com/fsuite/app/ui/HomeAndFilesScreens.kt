@@ -1,6 +1,10 @@
 package com.fsuite.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,13 +36,17 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -57,8 +66,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -193,7 +200,27 @@ fun HomeScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(activeSection) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                        onDragEnd = {
+                            val threshold = 110f
+                            if (totalDrag < -threshold) {
+                                // Swipe left: Created -> Recent -> See All Files
+                                if (activeSection == 0) activeSection = 1
+                                else onSeeAllFiles()
+                            } else if (totalDrag > threshold) {
+                                // Swipe right: Recent -> Created
+                                if (activeSection == 1) activeSection = 0
+                            }
+                        }
+                    )
+                },
             contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp)
         ) {
             // Clean 2×2 PDF tools grid — full labels, zero truncation, compact vertical footprint
@@ -249,25 +276,27 @@ fun HomeScreen(
             // Segmented Created vs Recent switcher
             item {
                 Spacer(Modifier.height(18.dp))
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val pillFont = with(density) { 12.dp.toSp() }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(11.dp))
                             .background(colors.surfaceVariant)
                             .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         listOf("Created (${createdDocs.size})", "Recent (${recentDocs.size})").forEachIndexed { idx, label ->
                             val selected = activeSection == idx
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when {
                                             selected && ext.isDark -> BrandVolt
@@ -276,7 +305,7 @@ fun HomeScreen(
                                         }
                                     )
                                     .clickable { activeSection = idx }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = label,
@@ -285,7 +314,7 @@ fun HomeScreen(
                                         selected -> colors.onSurface
                                         else -> ext.subtleValueText
                                     },
-                                    fontSize = 12.5.sp,
+                                    fontSize = pillFont,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
                                     softWrap = false
@@ -293,15 +322,18 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (documents.isNotEmpty()) {
-                        Text(
-                            text = "See all",
-                            color = ext.accentInteractive,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { onSeeAllFiles() }
-                        )
-                    }
+                    Text(
+                        text = "See All Files",
+                        color = ext.accentInteractive,
+                        fontSize = pillFont,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSeeAllFiles() }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                    )
                 }
 
                 // Category filter chips only when viewing Recent external files
@@ -439,6 +471,184 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun ToolsScreen(
+    onStartScan: () -> Unit,
+    onPhotosToPdf: () -> Unit,
+    onMergePdfs: () -> Unit,
+    onCompressPdf: () -> Unit,
+    onEditPdf: () -> Unit,
+    onOpenAnyFile: () -> Unit,
+    onSeeAllFiles: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.background)
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = "Tools",
+                color = colors.onBackground,
+                fontSize = with(density) { 21.dp.toSp() },
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "All PDF, scanner & file utilities",
+                color = ext.subtleValueText,
+                fontSize = with(density) { 12.dp.toSp() }
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 112.dp)
+        ) {
+            item {
+                SectionTitle("Scan & Create")
+                SettingsCard {
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.DocumentScanner,
+                        accent = BrandVoltDarkText,
+                        iconBg = BrandVolt,
+                        title = "Scan Document",
+                        description = "Auto-detect corners and save physical pages as crisp PDF",
+                        onClick = onStartScan
+                    )
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.PhotoLibrary,
+                        accent = WordAccent,
+                        iconBg = WordAccent.copy(alpha = 0.14f),
+                        title = "Create PDF",
+                        description = "Combine existing gallery photos into one clean PDF",
+                        onClick = onPhotosToPdf
+                    )
+                }
+            }
+
+            item {
+                SectionTitle("PDF Tools")
+                SettingsCard {
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.MergeType,
+                        accent = SlidesAccent,
+                        iconBg = SlidesAccent.copy(alpha = 0.14f),
+                        title = "Merge PDF",
+                        description = "Join two or more PDF files from storage into one",
+                        onClick = onMergePdfs
+                    )
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.Compress,
+                        accent = ExcelAccent,
+                        iconBg = ExcelAccent.copy(alpha = 0.14f),
+                        title = "Compress PDF",
+                        description = "Reduce PDF size with Light, Balanced, or Strong presets",
+                        onClick = onCompressPdf
+                    )
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.Edit,
+                        accent = PdfAccent,
+                        iconBg = PdfAccent.copy(alpha = 0.14f),
+                        title = "Edit PDF",
+                        description = "Draw, highlight, add text notes, and sign any PDF",
+                        onClick = onEditPdf
+                    )
+                }
+            }
+
+            item {
+                SectionTitle("Files & Viewers")
+                SettingsCard {
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.FolderOpen,
+                        accent = ext.rowIconTint,
+                        iconBg = colors.surfaceVariant,
+                        title = "Open Any File",
+                        description = "PDF, Excel, Word, PowerPoint, images, code & ZIP",
+                        onClick = onOpenAnyFile
+                    )
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    ToolFeatureRow(
+                        icon = Icons.Outlined.Search,
+                        accent = ext.rowIconTint,
+                        iconBg = colors.surfaceVariant,
+                        title = "See All Files",
+                        description = "Browse, search, sort, rename, and manage documents",
+                        onClick = onSeeAllFiles
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolFeatureRow(
+    icon: ImageVector,
+    accent: Color,
+    iconBg: Color,
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, title, tint = accent, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.onSurface,
+                fontSize = with(density) { 13.5.dp.toSp() },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                color = ext.subtleValueText,
+                fontSize = with(density) { 11.5.dp.toSp() },
+                lineHeight = with(density) { 15.dp.toSp() },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -647,59 +857,105 @@ fun SettingsScreen(
     settings: FSuiteSettings,
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
+    cacheSizeLabel: String = "",
+    onClearCache: () -> Unit = {},
     onUpdateSettings: ((FSuiteSettings) -> FSuiteSettings) -> Unit,
     onCheckUpdates: () -> Unit,
     onBack: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // Crisp, system-font-scale-independent sizes for a clean professional layout
+    val headerSize = with(density) { 17.dp.toSp() }
+    val rowTextSize = with(density) { 13.5.dp.toSp() }
+    val metaTextSize = with(density) { 11.5.dp.toSp() }
+
+    var showEmailDialog by remember { mutableStateOf(false) }
+    var emailDraft by remember(settings.backupEmail) { mutableStateOf(settings.backupEmail) }
+    var activePolicyDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // Solid pinned header with back arrow
+        // Minimal pinned header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.background)
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.onBackground)
-            }
-            Column {
-                Text(
-                    text = "Account & Settings",
-                    color = colors.onBackground,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp
-                )
-                Text(
-                    text = "F-Suite v${BuildConfig.VERSION_NAME}",
-                    color = ext.subtleValueText,
-                    fontSize = 12.sp
+            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.ArrowBack,
+                    "Back",
+                    tint = colors.onBackground,
+                    modifier = Modifier.size(20.dp)
                 )
             }
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = "Account & Settings",
+                color = colors.onBackground,
+                fontSize = headerSize,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp
+            )
         }
+
+        HorizontalDivider(color = ext.dividerColor)
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 28.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
         ) {
             item {
-                SectionTitle("Appearance")
+                SectionTitle("Account")
                 SettingsCard {
-                    SettingsToggleRow(
-                        title = "Dark mode",
-                        subtitle = "",
-                        checked = settings.themeMode == AppThemeMode.DARK
-                    ) { isDark ->
-                        onUpdateSettings { it.copy(themeMode = if (isDark) AppThemeMode.DARK else AppThemeMode.LIGHT) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                emailDraft = settings.backupEmail
+                                showEmailDialog = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(if (settings.backupEmail.isNotBlank()) BrandVolt else colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (settings.backupEmail.isNotBlank()) {
+                                Text(
+                                    text = settings.backupEmail.first().uppercaseChar().toString(),
+                                    color = BrandVoltDarkText,
+                                    fontSize = with(density) { 13.dp.toSp() },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(Icons.Outlined.Person, null, tint = colors.onSurface, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = if (settings.backupEmail.isNotBlank()) settings.backupEmail else "Backup Gmail",
+                            color = colors.onSurface,
+                            fontSize = rowTextSize,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -709,9 +965,37 @@ fun SettingsScreen(
                 SettingsCard {
                     SettingsToggleRow(
                         title = "Grid guide",
-                        subtitle = "",
                         checked = settings.showGridOverlay
                     ) { v -> onUpdateSettings { it.copy(showGridOverlay = v) } }
+                }
+            }
+
+            item {
+                SectionTitle("Storage")
+                SettingsCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onClearCache() }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Clear cache",
+                            color = colors.onSurface,
+                            fontSize = rowTextSize,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (cacheSizeLabel.isNotBlank()) {
+                            Text(
+                                text = cacheSizeLabel,
+                                color = ext.subtleValueText,
+                                fontSize = metaTextSize,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
+                    }
                 }
             }
 
@@ -722,57 +1006,188 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !isCheckingUpdate) { onCheckUpdates() }
-                            .padding(16.dp),
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(if (ext.isDark) BrandVolt.copy(alpha = 0.14f) else Color(0xFF0F172A)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SystemUpdate,
-                                contentDescription = null,
-                                tint = BrandVolt,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            tint = ext.rowIconTint,
+                            modifier = Modifier.size(17.dp)
+                        )
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCheckingUpdate) "Checking..." else "Check for updates",
+                            color = colors.onSurface,
+                            fontSize = rowTextSize,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isCheckingUpdate && !updateStatusMessage.isNullOrBlank()) {
                             Text(
-                                text = if (isCheckingUpdate) "Checking..." else "Check for updates",
-                                color = colors.onSurface,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
+                                text = updateStatusMessage,
+                                color = ext.subtleValueText,
+                                fontSize = metaTextSize,
+                                maxLines = 1
                             )
-                            if (updateStatusMessage != null) {
-                                Text(
-                                    text = updateStatusMessage,
-                                    color = ext.subtleValueText,
-                                    fontSize = 12.sp
-                                )
-                            }
+                        } else {
+                            Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
             }
 
             item {
-                Spacer(Modifier.height(36.dp))
+                SectionTitle("About")
+                SettingsCard {
+                    SettingsNavRow(Icons.Outlined.Policy, "Privacy Policy") {
+                        activePolicyDialog = "Privacy Policy" to PRIVACY_POLICY_TEXT
+                    }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    SettingsNavRow(Icons.Outlined.Info, "Terms of Use") {
+                        activePolicyDialog = "Terms of Use" to TERMS_OF_USE_TEXT
+                    }
+                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
+                    SettingsNavRow(Icons.Outlined.MailOutline, "Open Source Licenses") {
+                        activePolicyDialog = "Open Source Licenses" to OPEN_SOURCE_TEXT
+                    }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(28.dp))
                 Text(
                     text = "Built by Abhijnan Baidya",
-                    color = ext.subtleValueText.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    color = ext.subtleValueText.copy(alpha = 0.72f),
+                    fontSize = with(density) { 11.dp.toSp() },
+                    fontWeight = FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         }
     }
+
+    if (showEmailDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmailDialog = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    "Backup Gmail",
+                    color = colors.onSurface,
+                    fontSize = with(density) { 16.dp.toSp() },
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = emailDraft,
+                    onValueChange = { emailDraft = it },
+                    placeholder = { Text("name@gmail.com", fontSize = rowTextSize) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
+                        unfocusedBorderColor = ext.cardBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSettings { it.copy(backupEmail = emailDraft.trim()) }
+                        showEmailDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Save", fontWeight = FontWeight.SemiBold, fontSize = with(density) { 13.dp.toSp() }) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmailDialog = false }) {
+                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium, fontSize = with(density) { 13.dp.toSp() })
+                }
+            }
+        )
+    }
+
+    activePolicyDialog?.let { (title, body) ->
+        AlertDialog(
+            onDismissRequest = { activePolicyDialog = null },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    title,
+                    color = colors.onSurface,
+                    fontSize = with(density) { 16.dp.toSp() },
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = body,
+                    color = colors.onSurface.copy(alpha = 0.86f),
+                    fontSize = with(density) { 12.5.dp.toSp() },
+                    lineHeight = with(density) { 18.dp.toSp() }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { activePolicyDialog = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Close", fontWeight = FontWeight.SemiBold, fontSize = with(density) { 13.dp.toSp() }) }
+            }
+        )
+    }
 }
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = ext.rowIconTint, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = title,
+            color = colors.onSurface,
+            fontSize = with(density) { 13.5.dp.toSp() },
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(17.dp))
+    }
+}
+
+private const val PRIVACY_POLICY_TEXT =
+    "F-Suite processes all document scanning, PDF creation, compression, editing, and file viewing 100% locally on your device.\n\n" +
+        "• Zero ads, zero trackers, zero analytics.\n" +
+        "• Your documents and photos are never uploaded to our servers.\n" +
+        "• Any backup email you enter stays strictly on your phone and is only used when you tap Email Backup.\n" +
+        "• F-Suite only connects to GitHub Releases to check for and download official app updates."
+
+private const val TERMS_OF_USE_TEXT =
+    "F-Suite is provided free of charge for personal and corporate document scanning and viewing.\n\n" +
+        "• You retain full ownership of all documents you scan, edit, or open.\n" +
+        "• Please keep backups of critical records before deleting or overwriting files.\n" +
+        "• App updates are delivered through official F-Suite GitHub Releases."
+
+private const val OPEN_SOURCE_TEXT =
+    "F-Suite is built with modern open-source Android libraries:\n\n" +
+        "• Jetpack Compose & Material 3 (Apache 2.0)\n" +
+        "• AndroidX CameraX (Apache 2.0)\n" +
+        "• Kotlin Coroutines (Apache 2.0)\n" +
+        "• Inter Font Family (SIL Open Font License)"
 
 @Composable
 private fun SegmentedChip(
@@ -1191,12 +1606,14 @@ private fun DocumentListRow(
 @Composable
 private fun SectionTitle(text: String) {
     val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
     Text(
-        text = text,
+        text = text.uppercase(Locale.US),
         color = ext.subtleValueText,
-        fontSize = 12.sp,
+        fontSize = with(density) { 10.5.dp.toSp() },
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 8.dp)
+        letterSpacing = 0.6.sp,
+        modifier = Modifier.padding(start = 22.dp, top = 16.dp, bottom = 6.dp)
     )
 }
 
@@ -1207,10 +1624,10 @@ private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(13.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(13.dp))
     ) {
         content()
     }
@@ -1219,34 +1636,54 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 @Composable
 private fun SettingsToggleRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) {
+            if (ext.isDark) BrandVolt else Color(0xFF0F172A)
+        } else {
+            colors.surfaceVariant
+        },
+        label = "toggleTrack"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 16.dp else 2.dp,
+        label = "toggleThumb"
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = ext.subtleValueText, fontSize = 12.sp, lineHeight = 16.sp)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = if (ext.isDark) BrandVolt else Color(0xFF0F172A),
-                checkedThumbColor = if (ext.isDark) BrandVoltDarkText else BrandVolt
-            )
+        Text(
+            text = title,
+            color = colors.onSurface,
+            fontSize = with(density) { 13.5.dp.toSp() },
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
         )
+        Spacer(Modifier.width(12.dp))
+        // Compact custom pill toggle instead of chunky Material Switch
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 20.dp)
+                .clip(CircleShape)
+                .background(trackColor),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) { if (ext.isDark) BrandVoltDarkText else Color.White } else colors.onSurface.copy(alpha = 0.72f))
+            )
+        }
     }
 }

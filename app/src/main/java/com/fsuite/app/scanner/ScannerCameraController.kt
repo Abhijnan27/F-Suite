@@ -458,7 +458,26 @@ class ScannerCameraController(private val context: Context) {
             ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
             else -> ImageCapture.FLASH_MODE_OFF
         }
-        imageCapture?.flashMode = currentFlashMode
+        val cam = camera
+        val hasFlash = cam?.cameraInfo?.hasFlashUnit() == true
+        when (currentFlashMode) {
+            ImageCapture.FLASH_MODE_ON -> {
+                // Continuous soft light while framing prevents harsh blinding flash bursts on paper
+                isTorchOn = true
+                if (hasFlash) cam?.cameraControl?.enableTorch(true)
+                imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
+            }
+            ImageCapture.FLASH_MODE_AUTO -> {
+                isTorchOn = false
+                if (hasFlash) cam?.cameraControl?.enableTorch(false)
+                imageCapture?.flashMode = ImageCapture.FLASH_MODE_AUTO
+            }
+            else -> {
+                isTorchOn = false
+                if (hasFlash) cam?.cameraControl?.enableTorch(false)
+                imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
+            }
+        }
         return currentFlashMode
     }
 

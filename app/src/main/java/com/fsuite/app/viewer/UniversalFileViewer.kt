@@ -429,6 +429,7 @@ private fun PdfDocumentViewer(
                         PdfOverviewCard(
                             renderer = activeRenderer,
                             pageIndex = index,
+                            zoomScale = scrollScale,
                             onTap = {}
                         )
                     }
@@ -525,25 +526,42 @@ private fun ZoomablePdfPage(
     onZoomChange: (PdfPageZoomState) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+    // Re-render crisply from PDF vector data whenever user zooms in!
+    val renderBucket = when {
+        zoomState.scale >= 2.6f -> 3072
+        zoomState.scale >= 1.5f -> 2400
+        else -> 1800
+    }
 
-    LaunchedEffect(renderer, pageIndex) {
-        withContext(Dispatchers.IO) {
-            bitmap = try {
+    LaunchedEffect(renderer, pageIndex, renderBucket) {
+        if (bitmap != null && renderBucket > 1800) {
+            kotlinx.coroutines.delay(180)
+        }
+        val next = withContext(Dispatchers.IO) {
+            try {
                 synchronized(renderer) {
                     val page = renderer.openPage(pageIndex)
                     page.use { p ->
                         val ratio = p.width.toFloat() / p.height.coerceAtLeast(1)
-                        val targetW = 1600
-                        val targetH = (targetW / ratio).toInt().coerceIn(240, 2800)
+                        val targetW = renderBucket
+                        val targetH = (targetW / ratio).toInt().coerceIn(240, 4200)
+                        val mode = if (renderBucket >= 2400) {
+                            PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                        } else {
+                            PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                        }
                         Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { b ->
                             b.eraseColor(AndroidColor.WHITE)
-                            p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            p.render(b, null, null, mode)
                         }
                     }
                 }
             } catch (_: Exception) {
                 null
             }
+        }
+        if (next != null) {
+            bitmap = next
         }
     }
 
@@ -621,33 +639,47 @@ private fun ZoomablePdfPage(
 private fun PdfOverviewCard(
     renderer: PdfRenderer,
     pageIndex: Int,
+    zoomScale: Float = 1f,
     onTap: () -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
     var aspect by remember(pageIndex) { mutableFloatStateOf(0.707f) }
+    val renderBucket = when {
+        zoomScale >= 2.5f -> 2800
+        zoomScale >= 1.4f -> 2200
+        else -> 1600
+    }
 
-    LaunchedEffect(renderer, pageIndex) {
-        withContext(Dispatchers.IO) {
-            val result = try {
+    LaunchedEffect(renderer, pageIndex, renderBucket) {
+        if (bitmap != null && renderBucket > 1600) {
+            kotlinx.coroutines.delay(180)
+        }
+        val result = withContext(Dispatchers.IO) {
+            try {
                 synchronized(renderer) {
                     val page = renderer.openPage(pageIndex)
                     page.use { p ->
                         val ratio = p.width.toFloat() / p.height.coerceAtLeast(1)
-                        val targetW = 1100
-                        val targetH = (targetW / ratio).toInt().coerceIn(200, 2000)
+                        val targetW = renderBucket
+                        val targetH = (targetW / ratio).toInt().coerceIn(200, 3900)
+                        val mode = if (renderBucket >= 2200) {
+                            PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                        } else {
+                            PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                        }
                         val b = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                         b.eraseColor(AndroidColor.WHITE)
-                        p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        p.render(b, null, null, mode)
                         b to ratio
                     }
                 }
             } catch (_: Exception) {
                 null
             }
-            if (result != null) {
-                aspect = result.second
-                bitmap = result.first
-            }
+        }
+        if (result != null) {
+            aspect = result.second
+            bitmap = result.first
         }
     }
 

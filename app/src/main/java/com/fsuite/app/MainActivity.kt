@@ -24,6 +24,7 @@ import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -105,6 +107,7 @@ import com.fsuite.app.ui.HomeScreen
 import com.fsuite.app.ui.ScanReviewScreen
 import com.fsuite.app.ui.ScannerScreen
 import com.fsuite.app.ui.SettingsScreen
+import com.fsuite.app.ui.ToolsScreen
 import com.fsuite.app.ui.components.UpdateDialog
 import com.fsuite.app.ui.theme.BrandVolt
 import com.fsuite.app.ui.theme.BrandVoltDarkText
@@ -120,7 +123,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class MainTab { HOME, FILES, SETTINGS }
+private enum class MainTab { HOME, TOOLS, FILES, SETTINGS }
 
 private sealed interface ActiveScreen {
     data object Tabs : ActiveScreen
@@ -373,8 +376,9 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission()
             ) { }
 
-            // Request notification permission once on Android 13+ and schedule periodic background check
+            // Request notification permission once on Android 13+, schedule check, and prune old caches
             LaunchedEffect(Unit) {
+                docRepo.cleanupOldCaches()
                 UpdateNotifier.ensureChannel(context)
                 UpdateNotifier.schedulePeriodicCheck(context)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -439,8 +443,11 @@ class MainActivity : ComponentActivity() {
                     ActiveScreen.Tabs -> ActiveScreen.Tabs
                 }
             }
+            BackHandler(enabled = activeScreen == ActiveScreen.Tabs && currentTab != MainTab.HOME) {
+                currentTab = MainTab.HOME
+            }
 
-            val isDark = settings.themeMode == AppThemeMode.DARK
+            val isDark = isSystemInDarkTheme()
             val view = LocalView.current
             SideEffect {
                 val controller = WindowCompat.getInsetsController(window, view)
@@ -448,7 +455,7 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = !isDark && activeScreen != ActiveScreen.Scanner
             }
 
-            FSuiteTheme(themeMode = settings.themeMode) {
+            FSuiteTheme(darkTheme = isDark) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     when (val screen = activeScreen) {
                         ActiveScreen.Tabs -> {
@@ -489,6 +496,21 @@ class MainActivity : ComponentActivity() {
                                             onSeeAllFiles = { currentTab = MainTab.FILES },
                                             onOpenAccount = { currentTab = MainTab.SETTINGS }
                                         )
+                                        MainTab.TOOLS -> ToolsScreen(
+                                            onStartScan = { startScanner() },
+                                            onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
+                                            onMergePdfs = {
+                                                mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onCompressPdf = {
+                                                compressPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onEditPdf = {
+                                                editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                            onSeeAllFiles = { currentTab = MainTab.FILES }
+                                        )
                                         MainTab.FILES -> FilesVaultScreen(
                                             documents = documents,
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
@@ -501,32 +523,46 @@ class MainActivity : ComponentActivity() {
                                                 scope.launch { docRepo.deleteDocument(doc) }
                                             }
                                         )
-                                        MainTab.SETTINGS -> SettingsScreen(
-                                            settings = settings,
-                                            isCheckingUpdate = isCheckingUpdate,
-                                            updateStatusMessage = updateStatusMsg,
-                                            onUpdateSettings = { settingsRepo.update(it) },
-                                            onCheckUpdates = {
-                                                isCheckingUpdate = true
-                                                updateStatusMsg = "Checking GitHub..."
-                                                scope.launch {
-                                                    when (val res = AppUpdater.checkForUpdateResult(BuildConfig.VERSION_CODE)) {
-                                                        is UpdateCheckResult.Available -> {
-                                                            availableUpdate = res.info
-                                                            updateStatusMsg = "Version ${res.info.versionName} is ready"
-                                                        }
-                                                        UpdateCheckResult.UpToDate -> {
-                                                            updateStatusMsg = "You're on the latest version"
-                                                        }
-                                                        UpdateCheckResult.Error -> {
-                                                            updateStatusMsg = "Couldn't check right now"
-                                                        }
+                                        MainTab.SETTINGS -> {
+                                            var cacheLabel by remember { mutableStateOf("") }
+                                            LaunchedEffect(Unit) {
+                                                cacheLabel = formatBytes(docRepo.getCacheSizeBytes())
+                                            }
+                                            SettingsScreen(
+                                                settings = settings,
+                                                isCheckingUpdate = isCheckingUpdate,
+                                                updateStatusMessage = updateStatusMsg,
+                                                cacheSizeLabel = cacheLabel,
+                                                onClearCache = {
+                                                    scope.launch {
+                                                        val left = docRepo.clearAllCache()
+                                                        cacheLabel = formatBytes(left)
+                                                        Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
                                                     }
-                                                    isCheckingUpdate = false
-                                                }
-                                            },
-                                            onBack = { currentTab = MainTab.HOME }
-                                        )
+                                                },
+                                                onUpdateSettings = { settingsRepo.update(it) },
+                                                onCheckUpdates = {
+                                                    isCheckingUpdate = true
+                                                    updateStatusMsg = "Checking..."
+                                                    scope.launch {
+                                                        when (val res = AppUpdater.checkForUpdateResult(BuildConfig.VERSION_CODE)) {
+                                                            is UpdateCheckResult.Available -> {
+                                                                availableUpdate = res.info
+                                                                updateStatusMsg = "v${res.info.versionName}"
+                                                            }
+                                                            UpdateCheckResult.UpToDate -> {
+                                                                updateStatusMsg = "Up to date"
+                                                            }
+                                                            UpdateCheckResult.Error -> {
+                                                                updateStatusMsg = "Error"
+                                                            }
+                                                        }
+                                                        isCheckingUpdate = false
+                                                    }
+                                                },
+                                                onBack = { currentTab = MainTab.HOME }
+                                            )
+                                        }
                                     }
                                 }
 
@@ -586,6 +622,7 @@ class MainActivity : ComponentActivity() {
                                 onDiscardAll = {
                                     scanPages.clear()
                                     retakePageIndex = -1
+                                    scope.launch { docRepo.clearScanTempFiles() }
                                     activeScreen = ActiveScreen.Tabs
                                 },
                                 onKeepScanning = {
@@ -650,6 +687,7 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             scanPages.clear()
+                                            docRepo.clearScanTempFiles()
                                             Toast.makeText(context, savedNotice, Toast.LENGTH_SHORT).show()
                                             openDoc(savedDoc)
                                         } catch (e: Exception) {
@@ -1074,11 +1112,11 @@ private fun BottomDockBar(
                 Spacer(Modifier.width(96.dp))
 
                 DockTabItem(
-                    icon = Icons.Outlined.Folder,
-                    label = "Files",
-                    selected = currentTab == MainTab.FILES,
+                    icon = Icons.Outlined.GridView,
+                    label = "Tools",
+                    selected = currentTab == MainTab.TOOLS,
                     modifier = Modifier.weight(1f)
-                ) { onTabSelected(MainTab.FILES) }
+                ) { onTabSelected(MainTab.TOOLS) }
             }
         }
 

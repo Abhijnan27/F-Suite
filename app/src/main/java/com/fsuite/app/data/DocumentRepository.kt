@@ -192,8 +192,7 @@ class DocumentRepository(private val context: Context) {
         try {
             val safeName = suggestedName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "document.bin" }
             val cacheDir = File(context.cacheDir, "viewer_cache").apply { mkdirs() }
-            // Keep cache tidy
-            cacheDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(15)?.forEach { it.delete() }
+            trimDirectory(cacheDir, maxFiles = 5, maxBytes = 40L * 1024L * 1024L)
             val target = File(cacheDir, "${uri.toString().hashCode().toUInt()}_$safeName")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
@@ -202,6 +201,63 @@ class DocumentRepository(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Automatically keeps F-Suite's cache lean:
+     * - removes leftover update APKs
+     * - caps viewer_cache to 5 files / 40 MB
+     * - caps thumb_tmp to 15 MB
+     * - removes orphan temp scan images older than 12 hours
+     */
+    suspend fun cleanupOldCaches() = withContext(Dispatchers.IO) {
+        try {
+            File(context.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+            trimDirectory(File(context.cacheDir, "viewer_cache"), maxFiles = 5, maxBytes = 40L * 1024L * 1024L)
+            trimDirectory(File(context.cacheDir, "thumb_tmp"), maxFiles = 20, maxBytes = 15L * 1024L * 1024L)
+            val cutoff = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+            tempScansDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun clearScanTempFiles() = withContext(Dispatchers.IO) {
+        try {
+            tempScansDir.listFiles()?.forEach { it.delete() }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun getCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        dirSize(context.cacheDir)
+    }
+
+    suspend fun clearAllCache(): Long = withContext(Dispatchers.IO) {
+        listOf("updates", "viewer_cache", "thumb_tmp", "scan_pages").forEach { name ->
+            File(context.cacheDir, name).listFiles()?.forEach { it.delete() }
+        }
+        dirSize(context.cacheDir)
+    }
+
+    private fun trimDirectory(dir: File, maxFiles: Int, maxBytes: Long) {
+        if (!dir.exists()) return
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+        var runningBytes = 0L
+        files.forEachIndexed { idx, f ->
+            runningBytes += f.length()
+            if (idx >= maxFiles || runningBytes > maxBytes) {
+                f.delete()
+            }
+        }
+    }
+
+    private fun dirSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.listFiles()?.forEach { f ->
+            total += if (f.isDirectory) dirSize(f) else f.length()
+        }
+        return total
     }
 
     private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> {

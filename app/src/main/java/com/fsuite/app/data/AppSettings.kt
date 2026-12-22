@@ -62,7 +62,8 @@ data class FSuiteSettings(
     val hdrBoostEnabled: Boolean = true,
     val oisEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
-    val showGridOverlay: Boolean = false
+    val showGridOverlay: Boolean = false,
+    val backupEmail: String = ""
 )
 
 class AppSettingsRepository(context: Context) {
@@ -83,7 +84,8 @@ class AppSettingsRepository(context: Context) {
         hdrBoostEnabled = prefs.getBoolean("hdr_boost", true),
         oisEnabled = prefs.getBoolean("ois_enabled", true),
         hapticFeedback = prefs.getBoolean("haptic_feedback", true),
-        showGridOverlay = prefs.getBoolean("show_grid", false)
+        showGridOverlay = prefs.getBoolean("show_grid", false),
+        backupEmail = prefs.getString("backup_email", "") ?: ""
     )
 
     fun update(transform: (FSuiteSettings) -> FSuiteSettings) {
@@ -101,6 +103,7 @@ class AppSettingsRepository(context: Context) {
             .putBoolean("ois_enabled", next.oisEnabled)
             .putBoolean("haptic_feedback", next.hapticFeedback)
             .putBoolean("show_grid", next.showGridOverlay)
+            .putString("backup_email", next.backupEmail.trim())
             .apply()
     }
 
