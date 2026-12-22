@@ -30,13 +30,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BrandingWatermark
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.MoreVert
@@ -45,7 +51,9 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -478,120 +486,229 @@ fun HomeScreen(
 fun ToolsScreen(
     onStartScan: () -> Unit,
     onPhotosToPdf: () -> Unit,
+    onWordToPdf: () -> Unit,
+    onPptToPdf: () -> Unit,
+    onExcelToPdf: () -> Unit,
     onMergePdfs: () -> Unit,
     onCompressPdf: () -> Unit,
     onEditPdf: () -> Unit,
+    onDeletePages: () -> Unit,
+    onSignPdf: () -> Unit,
+    onWatermarkPdf: () -> Unit,
+    onProtectPdf: () -> Unit,
+    onUnlockPdf: () -> Unit,
     onOpenAnyFile: () -> Unit,
     onSeeAllFiles: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val titleSize = with(density) { 19.dp.toSp() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.background)
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "Tools",
                 color = colors.onBackground,
-                fontSize = with(density) { 21.dp.toSp() },
+                fontSize = titleSize,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "All PDF, scanner & file utilities",
-                color = ext.subtleValueText,
-                fontSize = with(density) { 12.dp.toSp() }
+                letterSpacing = (-0.3).sp
             )
         }
+        HorizontalDivider(color = ext.dividerColor)
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 112.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
-                SectionTitle("Scan & Create")
-                SettingsCard {
-                    ToolFeatureRow(
+                ToolsCategoryHeader("Scan & Create")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactToolTile(
+                        label = "Scan Doc",
                         icon = Icons.Outlined.DocumentScanner,
-                        accent = BrandVoltDarkText,
+                        iconTint = BrandVoltDarkText,
                         iconBg = BrandVolt,
-                        title = "Scan Document",
-                        description = "Auto-detect corners and save physical pages as crisp PDF",
+                        modifier = Modifier.weight(1f),
                         onClick = onStartScan
                     )
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
-                    ToolFeatureRow(
+                    CompactToolTile(
+                        label = "Images to PDF",
                         icon = Icons.Outlined.PhotoLibrary,
-                        accent = WordAccent,
-                        iconBg = WordAccent.copy(alpha = 0.14f),
-                        title = "Create PDF",
-                        description = "Combine existing gallery photos into one clean PDF",
+                        iconTint = WordAccent,
+                        iconBg = WordAccent.copy(alpha = 0.13f),
+                        modifier = Modifier.weight(1f),
                         onClick = onPhotosToPdf
                     )
                 }
             }
 
             item {
-                SectionTitle("PDF Tools")
-                SettingsCard {
-                    ToolFeatureRow(
-                        icon = Icons.Outlined.MergeType,
+                ToolsCategoryHeader("Convert to PDF")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VerticalConvertTile(
+                        label = "Word to PDF",
+                        icon = Icons.Outlined.Description,
+                        accent = WordAccent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onWordToPdf
+                    )
+                    VerticalConvertTile(
+                        label = "PPT to PDF",
+                        icon = Icons.Outlined.Slideshow,
                         accent = SlidesAccent,
-                        iconBg = SlidesAccent.copy(alpha = 0.14f),
-                        title = "Merge PDF",
-                        description = "Join two or more PDF files from storage into one",
-                        onClick = onMergePdfs
+                        modifier = Modifier.weight(1f),
+                        onClick = onPptToPdf
                     )
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
-                    ToolFeatureRow(
-                        icon = Icons.Outlined.Compress,
+                    VerticalConvertTile(
+                        label = "Excel to PDF",
+                        icon = Icons.Outlined.TableChart,
                         accent = ExcelAccent,
-                        iconBg = ExcelAccent.copy(alpha = 0.14f),
-                        title = "Compress PDF",
-                        description = "Reduce PDF size with Light, Balanced, or Strong presets",
-                        onClick = onCompressPdf
-                    )
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
-                    ToolFeatureRow(
-                        icon = Icons.Outlined.Edit,
-                        accent = PdfAccent,
-                        iconBg = PdfAccent.copy(alpha = 0.14f),
-                        title = "Edit PDF",
-                        description = "Draw, highlight, add text notes, and sign any PDF",
-                        onClick = onEditPdf
+                        modifier = Modifier.weight(1f),
+                        onClick = onExcelToPdf
                     )
                 }
             }
 
             item {
-                SectionTitle("Files & Viewers")
-                SettingsCard {
-                    ToolFeatureRow(
+                ToolsCategoryHeader("Edit & Organize")
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompactToolTile(
+                            label = "Merge PDF",
+                            icon = Icons.Outlined.MergeType,
+                            iconTint = SlidesAccent,
+                            iconBg = SlidesAccent.copy(alpha = 0.13f),
+                            modifier = Modifier.weight(1f),
+                            onClick = onMergePdfs
+                        )
+                        CompactToolTile(
+                            label = "Compress PDF",
+                            icon = Icons.Outlined.Compress,
+                            iconTint = ExcelAccent,
+                            iconBg = ExcelAccent.copy(alpha = 0.13f),
+                            modifier = Modifier.weight(1f),
+                            onClick = onCompressPdf
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompactToolTile(
+                            label = "Edit PDF",
+                            icon = Icons.Outlined.Edit,
+                            iconTint = PdfAccent,
+                            iconBg = PdfAccent.copy(alpha = 0.13f),
+                            modifier = Modifier.weight(1f),
+                            onClick = onEditPdf
+                        )
+                        CompactToolTile(
+                            label = "Delete Pages",
+                            icon = Icons.Outlined.DeleteSweep,
+                            iconTint = PdfAccent,
+                            iconBg = PdfAccent.copy(alpha = 0.13f),
+                            modifier = Modifier.weight(1f),
+                            onClick = onDeletePages
+                        )
+                    }
+                }
+            }
+
+            item {
+                ToolsCategoryHeader("Sign & Mark")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactToolTile(
+                        label = "Sign PDF",
+                        icon = Icons.Outlined.Draw,
+                        iconTint = Color(0xFF6366F1),
+                        iconBg = Color(0xFF6366F1).copy(alpha = 0.13f),
+                        modifier = Modifier.weight(1f),
+                        onClick = onSignPdf
+                    )
+                    CompactToolTile(
+                        label = "Watermark",
+                        icon = Icons.Outlined.BrandingWatermark,
+                        iconTint = Color(0xFF0EA5E9),
+                        iconBg = Color(0xFF0EA5E9).copy(alpha = 0.13f),
+                        modifier = Modifier.weight(1f),
+                        onClick = onWatermarkPdf
+                    )
+                }
+            }
+
+            item {
+                ToolsCategoryHeader("Security")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactToolTile(
+                        label = "Protect PDF",
+                        icon = Icons.Outlined.Lock,
+                        iconTint = Color(0xFFD97706),
+                        iconBg = Color(0xFFD97706).copy(alpha = 0.13f),
+                        modifier = Modifier.weight(1f),
+                        onClick = onProtectPdf
+                    )
+                    CompactToolTile(
+                        label = "Unlock PDF",
+                        icon = Icons.Outlined.LockOpen,
+                        iconTint = Color(0xFF0D9488),
+                        iconBg = Color(0xFF0D9488).copy(alpha = 0.13f),
+                        modifier = Modifier.weight(1f),
+                        onClick = onUnlockPdf
+                    )
+                }
+            }
+
+            item {
+                ToolsCategoryHeader("Files")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactToolTile(
+                        label = "Open Any File",
                         icon = Icons.Outlined.FolderOpen,
-                        accent = ext.rowIconTint,
+                        iconTint = ext.rowIconTint,
                         iconBg = colors.surfaceVariant,
-                        title = "Open Any File",
-                        description = "PDF, Excel, Word, PowerPoint, images, code & ZIP",
+                        modifier = Modifier.weight(1f),
                         onClick = onOpenAnyFile
                     )
-                    HorizontalDivider(color = ext.dividerColor, modifier = Modifier.padding(horizontal = 14.dp))
-                    ToolFeatureRow(
+                    CompactToolTile(
+                        label = "See All Files",
                         icon = Icons.Outlined.Search,
-                        accent = ext.rowIconTint,
+                        iconTint = ext.rowIconTint,
                         iconBg = colors.surfaceVariant,
-                        title = "See All Files",
-                        description = "Browse, search, sort, rename, and manage documents",
+                        modifier = Modifier.weight(1f),
                         onClick = onSeeAllFiles
                     )
                 }
@@ -601,54 +718,102 @@ fun ToolsScreen(
 }
 
 @Composable
-private fun ToolFeatureRow(
+private fun ToolsCategoryHeader(text: String) {
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Text(
+        text = text.uppercase(Locale.US),
+        color = ext.subtleValueText,
+        fontSize = with(density) { 10.dp.toSp() },
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.6.sp,
+        modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun CompactToolTile(
+    label: String,
     icon: ImageVector,
-    accent: Color,
+    iconTint: Color,
     iconBg: Color,
-    title: String,
-    description: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surface)
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(iconBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, title, tint = accent, modifier = Modifier.size(19.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = colors.onSurface,
-                fontSize = with(density) { 13.5.dp.toSp() },
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = description,
-                color = ext.subtleValueText,
-                fontSize = with(density) { 11.5.dp.toSp() },
-                lineHeight = with(density) { 15.dp.toSp() },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Icon(icon, label, tint = iconTint, modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.width(8.dp))
-        Icon(Icons.Outlined.ChevronRight, null, tint = ext.subtleValueText, modifier = Modifier.size(18.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = with(density) { 12.dp.toSp() },
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun VerticalConvertTile(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ext = LocalExtendedColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surface)
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(accent.copy(alpha = 0.13f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = label,
+            color = colors.onSurface,
+            fontSize = with(density) { 11.dp.toSp() },
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

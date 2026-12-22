@@ -105,6 +105,7 @@ fun PdfEditorScreen(
     docName: String,
     isSaving: Boolean,
     saveProgress: Float,
+    initialSignMode: Boolean = false,
     onSave: (annotations: Map<Int, PageAnnotations>, outputName: String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -117,14 +118,14 @@ fun PdfEditorScreen(
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pageBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    var activeTool by remember { mutableStateOf(EditorTool.PEN) }
+    var activeTool by remember { mutableStateOf(if (initialSignMode) EditorTool.SIGN else EditorTool.PEN) }
     var selectedColor by remember { mutableStateOf(EditorColors[0]) }
     val annotations = remember { mutableStateMapOf<Int, PageAnnotations>() }
     val currentStrokePts = remember { mutableStateListOf<Pair<Float, Float>>() }
 
     var pendingTextPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var textDraft by remember { mutableStateOf("") }
-    var showSignatureDialog by remember { mutableStateOf(false) }
+    var showSignatureDialog by remember { mutableStateOf(initialSignMode) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var outputNameDraft by remember { mutableStateOf("${docName.substringBeforeLast('.')}_edited") }
 

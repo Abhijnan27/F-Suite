@@ -60,8 +60,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.fsuite.app.model.DocCategory
 import com.fsuite.app.model.formatBytes
 import com.fsuite.app.scanner.CompressLevel
+import com.fsuite.app.scanner.OfficeToPdfConverter
+import com.fsuite.app.scanner.PdfPageTools
+import com.fsuite.app.scanner.PdfSecurityTools
 import com.fsuite.app.scanner.PdfTools
+import com.fsuite.app.scanner.UnlockResult
+import com.fsuite.app.ui.DeletePdfPagesScreen
 import com.fsuite.app.ui.PdfEditorScreen
+import com.fsuite.app.ui.ProtectPdfDialog
+import com.fsuite.app.ui.UnlockPdfDialog
+import com.fsuite.app.ui.WatermarkPdfScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -129,7 +137,9 @@ private sealed interface ActiveScreen {
     data object Tabs : ActiveScreen
     data object Scanner : ActiveScreen
     data object ScanReview : ActiveScreen
-    data class PdfEditor(val doc: DocItem, val file: File) : ActiveScreen
+    data class PdfEditor(val doc: DocItem, val file: File, val initialSignMode: Boolean = false) : ActiveScreen
+    data class DeletePages(val doc: DocItem, val file: File) : ActiveScreen
+    data class WatermarkPdf(val doc: DocItem, val file: File) : ActiveScreen
     data class Viewer(val doc: DocItem) : ActiveScreen
 }
 
@@ -176,6 +186,13 @@ class MainActivity : ComponentActivity() {
             var toolProgress by remember { mutableFloatStateOf(0f) }
             var isSavingEdit by remember { mutableStateOf(false) }
             var editProgress by remember { mutableFloatStateOf(0f) }
+
+            // Extra PDF Power Tools state
+            var protectTarget by remember { mutableStateOf<Pair<DocItem, File>?>(null) }
+            var unlockTarget by remember { mutableStateOf<Pair<DocItem, File>?>(null) }
+            var unlockError by remember { mutableStateOf<String?>(null) }
+            var busyOverlayText by remember { mutableStateOf<String?>(null) }
+            var busyOverlayProgress by remember { mutableFloatStateOf(0f) }
 
             // OTA Update state
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -257,13 +274,149 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun openPdfEditor(doc: DocItem) {
+            fun openPdfEditor(doc: DocItem, signMode: Boolean = false) {
                 scope.launch {
                     val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
                     if (f != null && f.exists()) {
-                        activeScreen = ActiveScreen.PdfEditor(doc, f)
+                        activeScreen = ActiveScreen.PdfEditor(doc, f, initialSignMode = signMode)
                     } else {
                         Toast.makeText(context, "Could not open PDF for editing.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            fun makeUniqueOutputFile(baseName: String): File {
+                val clean = baseName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "F-Suite_PDF" }
+                var outFile = File(docRepo.scansDir, "$clean.pdf")
+                var n = 1
+                while (outFile.exists()) {
+                    outFile = File(docRepo.scansDir, "$clean ($n).pdf")
+                    n++
+                }
+                return outFile
+            }
+
+            fun nowStamp(): String = SimpleDateFormat("yyyy-MM-dd_hh.mma", Locale.US).format(Date())
+
+            fun runOfficeConvert(uri: Uri, prefix: String, converter: suspend (File, File, (Int, Int) -> Unit) -> File) {
+                scope.launch {
+                    busyOverlayText = "Converting to PDF..."
+                    busyOverlayProgress = 0.05f
+                    try {
+                        val doc = docRepo.registerOpenedUri(uri)
+                        val cached = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                            ?: error("Could not read file")
+                        val outFile = makeUniqueOutputFile("F-Suite_${prefix}_${nowStamp()}")
+                        converter(cached, outFile) { cur, total ->
+                            busyOverlayProgress = cur.toFloat() / total.coerceAtLeast(1)
+                        }
+                        val savedDoc = docRepo.registerSavedScan(outFile)
+                        Toast.makeText(context, "Saved ${outFile.name}", Toast.LENGTH_SHORT).show()
+                        openDoc(savedDoc)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Conversion failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    } finally {
+                        busyOverlayText = null
+                        busyOverlayProgress = 0f
+                    }
+                }
+            }
+
+            // Convert to PDF launchers
+            val wordToPdfLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) runOfficeConvert(uri, "Word") { src, dst, prog ->
+                    OfficeToPdfConverter.wordToPdf(src, dst, prog)
+                }
+            }
+            val pptToPdfLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) runOfficeConvert(uri, "PPT") { src, dst, prog ->
+                    OfficeToPdfConverter.pptToPdf(src, dst, prog)
+                }
+            }
+            val excelToPdfLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) runOfficeConvert(uri, "Excel") { src, dst, prog ->
+                    OfficeToPdfConverter.excelToPdf(src, dst, prog)
+                }
+            }
+
+            // Delete PDF Pages launcher
+            val deletePagesPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (f != null && f.exists()) {
+                        activeScreen = ActiveScreen.DeletePages(doc, f)
+                    } else {
+                        Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            // Sign PDF launcher (opens PdfEditor straight in Signature mode!)
+            val signPdfPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    openPdfEditor(doc, signMode = true)
+                }
+            }
+
+            // Watermark PDF launcher
+            val watermarkPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (f != null && f.exists()) {
+                        activeScreen = ActiveScreen.WatermarkPdf(doc, f)
+                    } else {
+                        Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            // Protect PDF launcher
+            val protectPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (f != null && f.exists()) {
+                        protectTarget = doc to f
+                    } else {
+                        Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            // Unlock PDF launcher
+            val unlockPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val doc = docRepo.registerOpenedUri(uri)
+                    val f = docRepo.materializeToCache(Uri.parse(doc.uriString), doc.name)
+                    if (f != null && f.exists()) {
+                        unlockError = null
+                        unlockTarget = doc to f
+                    } else {
+                        Toast.makeText(context, "Could not open PDF.", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -439,6 +592,8 @@ class MainActivity : ComponentActivity() {
                     ActiveScreen.ScanReview -> ActiveScreen.Tabs
                     ActiveScreen.Scanner -> if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
                     is ActiveScreen.PdfEditor -> ActiveScreen.Tabs
+                    is ActiveScreen.DeletePages -> ActiveScreen.Tabs
+                    is ActiveScreen.WatermarkPdf -> ActiveScreen.Tabs
                     is ActiveScreen.Viewer -> ActiveScreen.Tabs
                     ActiveScreen.Tabs -> ActiveScreen.Tabs
                 }
@@ -447,7 +602,7 @@ class MainActivity : ComponentActivity() {
                 currentTab = MainTab.HOME
             }
 
-            val isDark = isSystemInDarkTheme()
+            val isDark = false
             val view = LocalView.current
             SideEffect {
                 val controller = WindowCompat.getInsetsController(window, view)
@@ -499,6 +654,35 @@ class MainActivity : ComponentActivity() {
                                         MainTab.TOOLS -> ToolsScreen(
                                             onStartScan = { startScanner() },
                                             onPhotosToPdf = { photosToPdfLauncher.launch("image/*") },
+                                            onWordToPdf = {
+                                                wordToPdfLauncher.launch(
+                                                    arrayOf(
+                                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                        "application/msword",
+                                                        "text/plain",
+                                                        "text/markdown",
+                                                        "application/rtf"
+                                                    )
+                                                )
+                                            },
+                                            onPptToPdf = {
+                                                pptToPdfLauncher.launch(
+                                                    arrayOf(
+                                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                                        "application/vnd.ms-powerpoint"
+                                                    )
+                                                )
+                                            },
+                                            onExcelToPdf = {
+                                                excelToPdfLauncher.launch(
+                                                    arrayOf(
+                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                        "application/vnd.ms-excel",
+                                                        "text/csv",
+                                                        "text/tab-separated-values"
+                                                    )
+                                                )
+                                            },
                                             onMergePdfs = {
                                                 mergePdfPickerLauncher.launch(arrayOf("application/pdf"))
                                             },
@@ -507,6 +691,21 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onEditPdf = {
                                                 editPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onDeletePages = {
+                                                deletePagesPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onSignPdf = {
+                                                signPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onWatermarkPdf = {
+                                                watermarkPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onProtectPdf = {
+                                                protectPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onUnlockPdf = {
+                                                unlockPickerLauncher.launch(arrayOf("application/pdf"))
                                             },
                                             onOpenAnyFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                             onSeeAllFiles = { currentTab = MainTab.FILES }
@@ -708,6 +907,7 @@ class MainActivity : ComponentActivity() {
                                 docName = screen.doc.name,
                                 isSaving = isSavingEdit,
                                 saveProgress = editProgress,
+                                initialSignMode = screen.initialSignMode,
                                 onSave = { anns, outName ->
                                     if (isSavingEdit) return@PdfEditorScreen
                                     isSavingEdit = true
@@ -732,6 +932,64 @@ class MainActivity : ComponentActivity() {
                                         } finally {
                                             isSavingEdit = false
                                             editProgress = 0f
+                                        }
+                                    }
+                                },
+                                onBack = { activeScreen = ActiveScreen.Tabs }
+                            )
+                        }
+
+                        is ActiveScreen.DeletePages -> {
+                            DeletePdfPagesScreen(
+                                file = screen.file,
+                                docName = screen.doc.name,
+                                isBusy = busyOverlayText != null,
+                                onSaveKeptPages = { keepIndices, outName ->
+                                    scope.launch {
+                                        busyOverlayText = "Removing pages..."
+                                        busyOverlayProgress = 0.05f
+                                        try {
+                                            val outFile = makeUniqueOutputFile(outName)
+                                            PdfPageTools.deletePages(screen.file, outFile, keepIndices) { cur, total ->
+                                                busyOverlayProgress = cur.toFloat() / total.coerceAtLeast(1)
+                                            }
+                                            val savedDoc = docRepo.registerSavedScan(outFile)
+                                            Toast.makeText(context, "Saved ${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            openDoc(savedDoc)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            busyOverlayText = null
+                                            busyOverlayProgress = 0f
+                                        }
+                                    }
+                                },
+                                onBack = { activeScreen = ActiveScreen.Tabs }
+                            )
+                        }
+
+                        is ActiveScreen.WatermarkPdf -> {
+                            WatermarkPdfScreen(
+                                file = screen.file,
+                                docName = screen.doc.name,
+                                isBusy = busyOverlayText != null,
+                                onApply = { opts, outName ->
+                                    scope.launch {
+                                        busyOverlayText = "Applying watermark..."
+                                        busyOverlayProgress = 0.05f
+                                        try {
+                                            val outFile = makeUniqueOutputFile(outName)
+                                            PdfPageTools.watermarkPdf(screen.file, outFile, opts) { cur, total ->
+                                                busyOverlayProgress = cur.toFloat() / total.coerceAtLeast(1)
+                                            }
+                                            val savedDoc = docRepo.registerSavedScan(outFile)
+                                            Toast.makeText(context, "Saved ${outFile.name}", Toast.LENGTH_SHORT).show()
+                                            openDoc(savedDoc)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            busyOverlayText = null
+                                            busyOverlayProgress = 0f
                                         }
                                     }
                                 },
@@ -993,6 +1251,119 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+                    }
+
+                    // Protect PDF Dialog
+                    protectTarget?.let { (doc, srcFile) ->
+                        ProtectPdfDialog(
+                            docName = doc.name,
+                            onDismiss = { protectTarget = null },
+                            onProtect = { pw, allowPrint, allowCopy ->
+                                protectTarget = null
+                                scope.launch {
+                                    busyOverlayText = "Encrypting PDF..."
+                                    busyOverlayProgress = 0.05f
+                                    try {
+                                        val outFile = makeUniqueOutputFile("${doc.name.substringBeforeLast('.')}_protected")
+                                        PdfSecurityTools.protectPdf(srcFile, outFile, pw, allowPrint, allowCopy) { cur, total ->
+                                            busyOverlayProgress = cur.toFloat() / total.coerceAtLeast(1)
+                                        }
+                                        docRepo.registerSavedScan(outFile)
+                                        Toast.makeText(context, "Protected PDF saved: ${outFile.name}", Toast.LENGTH_LONG).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Protect failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        busyOverlayText = null
+                                        busyOverlayProgress = 0f
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    // Unlock PDF Dialog
+                    unlockTarget?.let { (doc, srcFile) ->
+                        UnlockPdfDialog(
+                            docName = doc.name,
+                            errorText = unlockError,
+                            onDismiss = {
+                                unlockTarget = null
+                                unlockError = null
+                            },
+                            onUnlock = { pw ->
+                                scope.launch {
+                                    busyOverlayText = "Unlocking PDF..."
+                                    busyOverlayProgress = 0.1f
+                                    val outFile = makeUniqueOutputFile("${doc.name.substringBeforeLast('.')}_unlocked")
+                                    when (val res = PdfSecurityTools.unlockPdf(srcFile, outFile, pw) { cur, total ->
+                                        busyOverlayProgress = cur.toFloat() / total.coerceAtLeast(1)
+                                    }) {
+                                        is UnlockResult.Success -> {
+                                            unlockTarget = null
+                                            unlockError = null
+                                            val savedDoc = docRepo.registerSavedScan(res.file)
+                                            Toast.makeText(context, "Unlocked PDF saved (${res.pageCount} pages)", Toast.LENGTH_SHORT).show()
+                                            openDoc(savedDoc)
+                                        }
+                                        UnlockResult.AlreadyUnlocked -> {
+                                            outFile.delete()
+                                            unlockTarget = null
+                                            unlockError = null
+                                            Toast.makeText(context, "This PDF is already unlocked.", Toast.LENGTH_SHORT).show()
+                                        }
+                                        UnlockResult.WrongPassword -> {
+                                            outFile.delete()
+                                            unlockError = "Incorrect password. Try again."
+                                        }
+                                        UnlockResult.UnsupportedEncryption -> {
+                                            outFile.delete()
+                                            unlockError = "Encryption type not supported on this Android version."
+                                        }
+                                        is UnlockResult.Error -> {
+                                            outFile.delete()
+                                            unlockError = res.message
+                                        }
+                                    }
+                                    busyOverlayText = null
+                                    busyOverlayProgress = 0f
+                                }
+                            }
+                        )
+                    }
+
+                    // Shared progress overlay for conversions / security / page ops
+                    busyOverlayText?.let { label ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable(enabled = false) {},
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.76f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, LocalExtendedColors.current.cardBorder, RoundedCornerShape(18.dp))
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                LinearProgressIndicator(
+                                    progress = { busyOverlayProgress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                                    color = BrandVolt,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+                        }
                     }
 
                     // Dynamic OTA Update Dialog
