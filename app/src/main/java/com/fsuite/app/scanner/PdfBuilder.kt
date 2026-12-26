@@ -3,8 +3,9 @@ package com.fsuite.app.scanner
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.fsuite.app.data.PdfPageSize
@@ -19,11 +20,12 @@ import kotlin.math.roundToInt
 object PdfBuilder {
 
     private const val SCAN_RENDER_MAX_DIM = 1800
-    private const val PAGE_CANVAS_SCALE = 2.5f
-    private const val PAGE_MARGIN_PT = 18f
     private const val ADAPTIVE_HIGH_RES_PIXELS = 3_000_000L
     private const val SCAN_JPEG_QUALITY_STANDARD = 78
     private const val SCAN_JPEG_QUALITY_LARGE = 75
+    // Gentle, natural brightness lift during PDF compilation (no washout, crisp ink)
+    private const val PDF_COMPILE_CONTRAST = 1.06f
+    private const val PDF_COMPILE_BRIGHTNESS = 14f
 
     private const val MERGE_MAX_DIM = 1600
     private const val MERGE_JPEG_QUALITY = 82
@@ -52,12 +54,15 @@ object PdfBuilder {
 
                 pages.forEachIndexed { index, page ->
                     withContext(Dispatchers.Main) { onProgress(index + 1, pages.size) }
-                    val bmp = DocumentProcessor.renderProcessedPage(page, maxDim = SCAN_RENDER_MAX_DIM)
+                    val rawBmp = DocumentProcessor.renderProcessedPage(page, maxDim = SCAN_RENDER_MAX_DIM)
                         ?: return@forEachIndexed
 
+                    // Subtle brightness lift during PDF compilation without washing out dark ink
+                    val bmp = applyGentleBrightnessLift(rawBmp)
+
+                    // Match PDF page box strictly to image aspect ratio: 100% full-bleed, zero white borders
                     val (pdfW, pdfH) = resolvePageDimensionsPt(bmp.width, bmp.height, pageSize)
-                    val pageBmp = composePageBitmap(bmp, pdfW, pdfH, pageSize, paint)
-                    val pixelCount = pageBmp.width.toLong() * pageBmp.height.toLong()
+                    val pixelCount = bmp.width.toLong() * bmp.height.toLong()
                     val quality = if (pixelCount > ADAPTIVE_HIGH_RES_PIXELS) {
                         SCAN_JPEG_QUALITY_LARGE
                     } else {
@@ -66,7 +71,7 @@ object PdfBuilder {
                     writeBitmapAsJpegPage(
                         writer = writer,
                         baos = baos,
-                        bitmap = pageBmp,
+                        bitmap = bmp,
                         pageWpt = pdfW,
                         pageHpt = pdfH,
                         quality = quality
@@ -158,55 +163,47 @@ object PdfBuilder {
         bmpH: Int,
         pageSize: PdfPageSize
     ): Pair<Int, Int> {
-        return when (pageSize) {
-            PdfPageSize.FIT_IMAGE -> {
-                val scale = 842f / maxOf(bmpW, bmpH).coerceAtLeast(1)
-                (bmpW * scale).roundToInt().coerceAtLeast(200) to
-                    (bmpH * scale).roundToInt().coerceAtLeast(200)
-            }
-            else -> {
-                if (bmpW > bmpH) {
-                    pageSize.heightPt to pageSize.widthPt
-                } else {
-                    pageSize.widthPt to pageSize.heightPt
-                }
-            }
+        // Always match the cropped image aspect ratio so zero white borders/letterboxing ever appear.
+        val longEdgePt = when (pageSize) {
+            PdfPageSize.LETTER -> pageSize.heightPt.toFloat()
+            PdfPageSize.A4 -> pageSize.heightPt.toFloat()
+            PdfPageSize.FIT_IMAGE -> 842f
         }
+        val scale = longEdgePt / maxOf(bmpW, bmpH).coerceAtLeast(1)
+        return (bmpW * scale).roundToInt().coerceAtLeast(200) to
+            (bmpH * scale).roundToInt().coerceAtLeast(200)
     }
 
-    private fun composePageBitmap(
-        src: Bitmap,
-        pdfW: Int,
-        pdfH: Int,
-        pageSize: PdfPageSize,
-        paint: Paint
-    ): Bitmap {
-        if (pageSize == PdfPageSize.FIT_IMAGE) {
-            return src
-        }
-        val pxW = (pdfW * PAGE_CANVAS_SCALE).roundToInt().coerceAtLeast(1)
-        val pxH = (pdfH * PAGE_CANVAS_SCALE).roundToInt().coerceAtLeast(1)
-        val out = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
-        try {
+    /**
+     * Applies a subtle, natural brightness & contrast lift during PDF compilation so indoor
+     * scans look brighter and cleaner while keeping dark handwritten ink crisp and legible.
+     */
+    private fun applyGentleBrightnessLift(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        return try {
             val canvas = Canvas(out)
-            canvas.drawColor(Color.WHITE)
-
-            val marginPx = PAGE_MARGIN_PT * PAGE_CANVAS_SCALE
-            val availW = (pxW - marginPx * 2f).coerceAtLeast(1f)
-            val availH = (pxH - marginPx * 2f).coerceAtLeast(1f)
-            val fitScale = min(availW / src.width, availH / src.height)
-            val drawW = src.width * fitScale
-            val drawH = src.height * fitScale
-            val left = (pxW - drawW) * 0.5f
-            val top = (pxH - drawH) * 0.5f
-            canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
+            val c = PDF_COMPILE_CONTRAST
+            val b = PDF_COMPILE_BRIGHTNESS
+            val t = (-0.5f * c + 0.5f) * 255f + b
+            val matrix = ColorMatrix(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, t,
+                    0f, c, 0f, 0f, t,
+                    0f, 0f, c, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(matrix)
+            }
+            canvas.drawBitmap(src, 0f, 0f, p)
+            out
         } catch (t: Throwable) {
             if (!out.isRecycled) out.recycle()
-            throw t
+            src
         } finally {
-            if (!src.isRecycled) src.recycle()
+            if (out !== src && !src.isRecycled) src.recycle()
         }
-        return out
     }
 
     private fun writeBitmapAsJpegPage(

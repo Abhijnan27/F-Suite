@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BrandingWatermark
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -139,11 +140,14 @@ fun HomeScreen(
     val createdDocs = remember(documents) { documents.filter { it.isInternalScan } }
     val recentDocs = remember(documents) { documents.filter { !it.isInternalScan } }
     var activeSection by remember { mutableStateOf(0) } // 0 = Created, 1 = Recent
+    var searchQuery by remember { mutableStateOf("") }
 
-    val activeList = remember(createdDocs, recentDocs, activeSection, selectedCategory) {
-        if (activeSection == 0) createdDocs
+    val activeList = remember(createdDocs, recentDocs, activeSection, selectedCategory, searchQuery) {
+        val base = if (activeSection == 0) createdDocs
         else if (selectedCategory == DocCategory.ALL) recentDocs
         else recentDocs.filter { it.category == selectedCategory }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) base else base.filter { it.name.contains(q, ignoreCase = true) }
     }
 
     Column(
@@ -151,21 +155,21 @@ fun HomeScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // Pinned solid top header so scrolled content never collides with status bar
+        // Minimal, airy top header — clean folded-corner logo, bold wordmark, circular Account button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.background)
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(Color(0xFFF6F7F9))
-                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+                    .border(1.dp, ext.cardBorder, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.foundation.Image(
@@ -175,29 +179,20 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "F-Suite",
-                    color = colors.onBackground,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = "Scan & read any file",
-                    color = ext.subtleValueText,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(11.dp))
+            Text(
+                text = "F-Suite",
+                color = colors.onBackground,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f)
+            )
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(colors.surface)
                     .border(1.dp, ext.cardBorder, CircleShape)
@@ -208,10 +203,58 @@ fun HomeScreen(
                     imageVector = Icons.Outlined.Person,
                     contentDescription = "Account",
                     tint = colors.onSurface,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
+
+        // Compact inline search pill
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = {
+                Text(
+                    "Search documents...",
+                    color = ext.subtleValueText,
+                    fontSize = 13.5.sp
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = "Search",
+                    tint = ext.subtleValueText,
+                    modifier = Modifier.size(19.dp)
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Clear",
+                            tint = ext.subtleValueText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceVariant.copy(alpha = 0.55f),
+                unfocusedContainerColor = colors.surfaceVariant.copy(alpha = 0.45f),
+                focusedBorderColor = ext.accentInteractive.copy(alpha = 0.45f),
+                unfocusedBorderColor = ext.cardBorder,
+                focusedTextColor = colors.onSurface,
+                unfocusedTextColor = colors.onSurface,
+                cursorColor = ext.accentInteractive
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
+        )
 
         LazyColumn(
             modifier = Modifier
@@ -235,31 +278,27 @@ fun HomeScreen(
                         }
                     )
                 },
-            contentPadding = PaddingValues(top = 6.dp, bottom = 128.dp)
+            contentPadding = PaddingValues(top = 2.dp, bottom = 128.dp)
         ) {
-            // Clean, ultra-readable 2×4 Major Tools grid — full crisp 13dp labels, compact height
+            // Balanced 2-row × 4-column pastel-badged Tools grid (zero clipped labels)
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        HomeMajorTile("Create PDF", Icons.Outlined.PhotoLibrary, WordAccent, Modifier.weight(1f), onPhotosToPdf)
-                        HomeMajorTile("Merge PDF", Icons.Outlined.MergeType, SlidesAccent, Modifier.weight(1f), onMergePdfs)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomeMajorTile("Create PDF", Icons.Outlined.PhotoLibrary, Color(0xFF3B82F6), Modifier.weight(1f), onPhotosToPdf)
+                        HomeMajorTile("Merge PDF", Icons.Outlined.MergeType, Color(0xFFF59E0B), Modifier.weight(1f), onMergePdfs)
+                        HomeMajorTile("Compress", Icons.Outlined.Compress, Color(0xFF10B981), Modifier.weight(1f)) { onCompressPdf(null) }
+                        HomeMajorTile("Edit PDF", Icons.Outlined.Edit, Color(0xFFF43F5E), Modifier.weight(1f)) { onEditPdf(null) }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        HomeMajorTile("Compress PDF", Icons.Outlined.Compress, ExcelAccent, Modifier.weight(1f)) { onCompressPdf(null) }
-                        HomeMajorTile("Edit PDF", Icons.Outlined.Edit, PdfAccent, Modifier.weight(1f)) { onEditPdf(null) }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        HomeMajorTile("Word to PDF", Icons.Outlined.Description, WordAccent, Modifier.weight(1f), onWordToPdf)
-                        HomeMajorTile("PPT to PDF", Icons.Outlined.Slideshow, SlidesAccent, Modifier.weight(1f), onPptToPdf)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        HomeMajorTile("Excel to PDF", Icons.Outlined.TableChart, ExcelAccent, Modifier.weight(1f), onExcelToPdf)
-                        HomeMajorTile("Sign PDF", Icons.Outlined.Draw, Color(0xFF6366F1), Modifier.weight(1f), onSignPdf)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomeMajorTile("Word to PDF", Icons.Outlined.Description, Color(0xFF6366F1), Modifier.weight(1f), onWordToPdf)
+                        HomeMajorTile("PPT to PDF", Icons.Outlined.Slideshow, Color(0xFFEA580C), Modifier.weight(1f), onPptToPdf)
+                        HomeMajorTile("Excel to PDF", Icons.Outlined.TableChart, Color(0xFF0D9488), Modifier.weight(1f), onExcelToPdf)
+                        HomeMajorTile("Sign PDF", Icons.Outlined.Draw, Color(0xFF8B5CF6), Modifier.weight(1f), onSignPdf)
                     }
                 }
             }
@@ -812,35 +851,36 @@ private fun HomeMajorTile(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val density = androidx.compose.ui.platform.LocalDensity.current
-    Row(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(12.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 4.dp, vertical = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(accent.copy(alpha = 0.13f)),
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = if (ext.isDark) 0.18f else 0.12f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, label, tint = accent, modifier = Modifier.size(16.dp))
+            Icon(icon, label, tint = accent, modifier = Modifier.size(19.dp))
         }
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = label,
             color = colors.onSurface,
-            fontSize = with(density) { 12.5.dp.toSp() },
-            lineHeight = with(density) { 16.dp.toSp() },
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.15).sp,
+            fontSize = with(density) { 11.dp.toSp() },
+            lineHeight = with(density) { 13.dp.toSp() },
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.2).sp,
+            textAlign = TextAlign.Center,
             maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.weight(1f)
+            softWrap = false
         )
     }
 }
@@ -1888,18 +1928,18 @@ private fun PdfVisualCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.surface)
-            .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, ext.cardBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Live visual preview card (reduced 20% from 80×104dp to 64×83dp)
+        // Crisp miniature page preview thumbnail
         Box(
             modifier = Modifier
-                .size(width = 64.dp, height = 83.dp)
+                .size(width = 56.dp, height = 72.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (preview != null) Color.White else doc.category.accent.copy(alpha = 0.12f))
                 .border(1.dp, ext.cardBorder, RoundedCornerShape(8.dp)),
@@ -1917,7 +1957,7 @@ private fun PdfVisualCard(
                 Text(
                     text = doc.category.badge,
                     color = doc.category.accent,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1926,7 +1966,7 @@ private fun PdfVisualCard(
         Spacer(Modifier.width(12.dp))
 
         Column(
-            modifier = Modifier.weight(1f).height(83.dp),
+            modifier = Modifier.weight(1f).height(72.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
