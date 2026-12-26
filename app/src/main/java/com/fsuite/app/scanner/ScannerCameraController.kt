@@ -4,11 +4,14 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
@@ -71,11 +74,18 @@ class ScannerCameraController(private val context: Context) {
         private set
 
     private var lastAutoFocusAtMs: Long = 0L
+    private var focusGeneration: Long = 0L
+    private var aeLockedByTap: Boolean = false
 
     @Volatile
     private var analysisPaused: Boolean = false
 
     private var lastAnalysisTimestampMs: Long = 0L
+
+    companion object {
+        private const val ANALYSIS_INTERVAL_MS = 90L
+        private const val AE_LOCK_SETTLE_WINDOW_MS = 4000L
+    }
 
     private fun ensureIoExecutor(): ExecutorService {
         val current = ioExecutor
@@ -98,10 +108,14 @@ class ScannerCameraController(private val context: Context) {
     }
 
     fun release() {
+        clearAeLock()
         try {
             cameraProvider?.unbindAll()
         } catch (_: Exception) {
         }
+        camera = null
+        imageCapture = null
+        imageAnalysis = null
         try {
             ioExecutor?.shutdownNow()
         } catch (_: Exception) {
@@ -121,6 +135,7 @@ class ScannerCameraController(private val context: Context) {
         hdrBoostEnabled: Boolean = true,
         oisEnabled: Boolean = true,
         onQuadDetected: (DocQuad?) -> Unit = {},
+        onFrameAnalyzed: (FrameAnalysisResult) -> Unit = {},
         onZoomBoundsReady: (minZoom: Float, maxZoom: Float, currentZoom: Float) -> Unit = { _, _, _ -> },
         onHardwareReady: (ScannerHardwareInfo) -> Unit = {},
         onError: (String) -> Unit = {}
@@ -147,6 +162,7 @@ class ScannerCameraController(private val context: Context) {
                         hdrBoostEnabled = hdrBoostEnabled,
                         oisEnabled = oisEnabled,
                         onQuadDetected = onQuadDetected,
+                        onFrameAnalyzed = onFrameAnalyzed,
                         onZoomBoundsReady = onZoomBoundsReady,
                         onHardwareReady = onHardwareReady,
                         onError = onError
@@ -177,6 +193,22 @@ class ScannerCameraController(private val context: Context) {
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
+    private fun disableEisIfSupported(
+        ext: Camera2Interop.Extender<*>,
+        chars: CameraCharacteristics?
+    ) {
+        val videoStabModes = chars?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (videoStabModes != null &&
+            videoStabModes.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        ) {
+            ext.setCaptureRequestOption(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun applyPreviewTuning(
         builder: Preview.Builder,
         chars: CameraCharacteristics?,
@@ -184,6 +216,8 @@ class ScannerCameraController(private val context: Context) {
     ) {
         try {
             val ext = Camera2Interop.Extender(builder)
+            // Keep 4:3 FOV completely uncropped by disabling EIS on preview
+            disableEisIfSupported(ext, chars)
             if (oisEnabled && supportsOis(chars)) {
                 ext.setCaptureRequestOption(
                     CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
@@ -203,6 +237,7 @@ class ScannerCameraController(private val context: Context) {
     ) {
         try {
             val ext = Camera2Interop.Extender(builder)
+            disableEisIfSupported(ext, chars)
             if (oisEnabled && supportsOis(chars)) {
                 ext.setCaptureRequestOption(
                     CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
@@ -258,6 +293,7 @@ class ScannerCameraController(private val context: Context) {
         hdrBoostEnabled: Boolean,
         oisEnabled: Boolean,
         onQuadDetected: (DocQuad?) -> Unit,
+        onFrameAnalyzed: (FrameAnalysisResult) -> Unit,
         onZoomBoundsReady: (Float, Float, Float) -> Unit,
         onHardwareReady: (ScannerHardwareInfo) -> Unit,
         onError: (String) -> Unit
@@ -315,16 +351,22 @@ class ScannerCameraController(private val context: Context) {
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(previewSelector)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .setTargetRotation(displayRotation)
                 .build().also { ia ->
                     ia.setAnalyzer(analysisExec) { imageProxy ->
                         try {
-                            val now = System.currentTimeMillis()
-                            // ~10-12 FPS analysis is silky smooth and very battery friendly
-                            if (!analysisPaused && now - lastAnalysisTimestampMs >= 85L) {
+                            val now = SystemClock.elapsedRealtime()
+                            // ~11 FPS throttled analysis keeps CPU/battery cool and CameraX pipeline non-blocking
+                            if (!analysisPaused && now - lastAnalysisTimestampMs >= ANALYSIS_INTERVAL_MS) {
                                 lastAnalysisTimestampMs = now
-                                val quad = DocumentEdgeDetector.detectFromImageProxy(imageProxy)
-                                mainExec.execute { onQuadDetected(quad) }
+                                val analysisResult = DocumentEdgeDetector.analyzeImageProxy(imageProxy)
+                                mainExec.execute {
+                                    if (!analysisPaused) {
+                                        onFrameAnalyzed(analysisResult)
+                                        onQuadDetected(analysisResult.quad)
+                                    }
+                                }
                             }
                         } catch (_: Exception) {
                         } finally {
@@ -357,13 +399,19 @@ class ScannerCameraController(private val context: Context) {
                 .build()
                 .also { it.surfaceProvider = previewView.surfaceProvider }
 
+            val effectiveCaptureFlashMode = if (currentFlashMode == ImageCapture.FLASH_MODE_ON) {
+                ImageCapture.FLASH_MODE_OFF
+            } else {
+                currentFlashMode
+            }
+
             val capture = ImageCapture.Builder()
                 .setIoExecutor(ioExec)
                 .setResolutionSelector(highResCaptureSelector)
                 .setCaptureMode(captureMode)
                 .setJpegQuality(quality.jpegQuality)
                 .setTargetRotation(displayRotation)
-                .setFlashMode(currentFlashMode)
+                .setFlashMode(effectiveCaptureFlashMode)
                 .also { applyImageCaptureTuning(it, chars, quality, oisEnabled) }
                 .build()
 
@@ -388,7 +436,7 @@ class ScannerCameraController(private val context: Context) {
                             .setCaptureMode(captureMode)
                             .setJpegQuality(quality.jpegQuality)
                             .setTargetRotation(displayRotation)
-                            .setFlashMode(currentFlashMode)
+                            .setFlashMode(effectiveCaptureFlashMode)
                             .build()
                         val bound = provider.bindToLifecycle(lifecycleOwner, extSelector, extPreview, extCapture, analysis)
                         imageCapture = extCapture
@@ -416,7 +464,7 @@ class ScannerCameraController(private val context: Context) {
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setJpegQuality(quality.jpegQuality)
                     .setTargetRotation(displayRotation)
-                    .setFlashMode(currentFlashMode)
+                    .setFlashMode(effectiveCaptureFlashMode)
                     .build()
                 imageCapture = fallbackCapture
                 modeLabel = "STD"
@@ -424,9 +472,13 @@ class ScannerCameraController(private val context: Context) {
             }
 
             camera = boundCamera
+            aeLockedByTap = false
             currentExposureFraction = computeNeutralExposureFraction(boundCamera)
             if (isTorchOn && boundCamera.cameraInfo.hasFlashUnit()) {
-                boundCamera.cameraControl.enableTorch(true)
+                try {
+                    boundCamera.cameraControl.enableTorch(true)
+                } catch (_: Exception) {
+                }
             }
 
             val zoomState = boundCamera.cameraInfo.zoomState.value
@@ -453,6 +505,8 @@ class ScannerCameraController(private val context: Context) {
     }
 
     fun toggleFlash(): Int {
+        focusGeneration++
+        clearAeLock()
         currentFlashMode = when (currentFlashMode) {
             ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
             ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
@@ -464,17 +518,23 @@ class ScannerCameraController(private val context: Context) {
             ImageCapture.FLASH_MODE_ON -> {
                 // Continuous soft light while framing prevents harsh blinding flash bursts on paper
                 isTorchOn = true
-                if (hasFlash) cam?.cameraControl?.enableTorch(true)
+                if (hasFlash) {
+                    try { cam?.cameraControl?.enableTorch(true) } catch (_: Exception) {}
+                }
                 imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
             }
             ImageCapture.FLASH_MODE_AUTO -> {
                 isTorchOn = false
-                if (hasFlash) cam?.cameraControl?.enableTorch(false)
+                if (hasFlash) {
+                    try { cam?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
+                }
                 imageCapture?.flashMode = ImageCapture.FLASH_MODE_AUTO
             }
             else -> {
                 isTorchOn = false
-                if (hasFlash) cam?.cameraControl?.enableTorch(false)
+                if (hasFlash) {
+                    try { cam?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
+                }
                 imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
             }
         }
@@ -519,14 +579,45 @@ class ScannerCameraController(private val context: Context) {
         return ((-range.lower).toFloat() / span.toFloat()).coerceIn(0f, 1f)
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun setAeLock(locked: Boolean) {
+        val cam = camera ?: return
+        if (aeLockedByTap == locked) return
+        try {
+            val opts = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
+                .build()
+            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(opts)
+            aeLockedByTap = locked
+        } catch (_: Exception) {
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun clearAeLock() {
+        val cam = camera ?: run {
+            aeLockedByTap = false
+            return
+        }
+        if (!aeLockedByTap) return
+        try {
+            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+        } catch (_: Exception) {
+        } finally {
+            aeLockedByTap = false
+        }
+    }
+
     fun triggerCenterFocus(previewView: PreviewView, force: Boolean = false) {
         val cam = camera ?: return
         val w = previewView.width
         val h = previewView.height
         if (w <= 0 || h <= 0) return
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (!force && now - lastAutoFocusAtMs < 2000L) return
         lastAutoFocusAtMs = now
+        focusGeneration++
+        clearAeLock()
         try {
             val point = previewView.meteringPointFactory.createPoint(w * 0.5f, h * 0.5f, 0.22f)
             val action = FocusMeteringAction.Builder(
@@ -542,29 +633,41 @@ class ScannerCameraController(private val context: Context) {
         previewView: PreviewView,
         localX: Float,
         localY: Float,
+        lockAeOnSettle: Boolean = false,
         onResult: (Boolean) -> Unit = {}
     ) {
         val cam = camera ?: return
         val w = previewView.width.toFloat().coerceAtLeast(1f)
         val h = previewView.height.toFloat().coerceAtLeast(1f)
-        lastAutoFocusAtMs = System.currentTimeMillis()
+        val clampedX = localX.coerceIn(0f, w)
+        val clampedY = localY.coerceIn(0f, h)
+        lastAutoFocusAtMs = SystemClock.elapsedRealtime()
+        val gen = ++focusGeneration
+        clearAeLock()
         try {
-            val point = previewView.meteringPointFactory.createPoint(
-                localX.coerceIn(0f, w),
-                localY.coerceIn(0f, h),
-                0.16f
-            )
-            val action = FocusMeteringAction.Builder(
-                point,
-                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
-            ).setAutoCancelDuration(3500, TimeUnit.MILLISECONDS).build()
+            val afPoint = previewView.meteringPointFactory.createPoint(clampedX, clampedY, 0.13f)
+            val aePoint = previewView.meteringPointFactory.createPoint(clampedX, clampedY, 0.22f)
+            val action = FocusMeteringAction.Builder(afPoint, FocusMeteringAction.FLAG_AF)
+                .addPoint(aePoint, FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB)
+                .setAutoCancelDuration(AE_LOCK_SETTLE_WINDOW_MS, TimeUnit.MILLISECONDS)
+                .build()
             val future = cam.cameraControl.startFocusAndMetering(action)
             future.addListener({
-                try {
-                    onResult(future.get().isFocusSuccessful)
+                if (gen != focusGeneration) return@addListener
+                val focused = try {
+                    future.get().isFocusSuccessful
                 } catch (_: Exception) {
-                    onResult(false)
+                    false
                 }
+                if (focused && lockAeOnSettle) {
+                    setAeLock(true)
+                    previewView.postDelayed({
+                        if (gen == focusGeneration) {
+                            clearAeLock()
+                        }
+                    }, AE_LOCK_SETTLE_WINDOW_MS)
+                }
+                onResult(focused)
             }, ContextCompat.getMainExecutor(context))
         } catch (_: Exception) {
             onResult(false)
@@ -597,16 +700,25 @@ class ScannerCameraController(private val context: Context) {
                         buffer.get(bytes)
                         val rot = image.imageInfo.rotationDegrees
                         image.close()
-                        mainExec.execute { onCaptured(CapturedScanFrame(bytes, rot)) }
+                        mainExec.execute {
+                            clearAeLock()
+                            onCaptured(CapturedScanFrame(bytes, rot))
+                        }
                     } catch (e: Exception) {
                         try { image.close() } catch (_: Exception) {}
-                        mainExec.execute { onError("Failed to read scanned image.") }
+                        mainExec.execute {
+                            clearAeLock()
+                            onError("Failed to read scanned image.")
+                        }
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     Log.e("ScannerCamera", "Capture failed", exception)
-                    mainExec.execute { onError(exception.message ?: "Scan capture failed.") }
+                    mainExec.execute {
+                        clearAeLock()
+                        onError(exception.message ?: "Scan capture failed.")
+                    }
                 }
             }
         )
