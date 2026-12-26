@@ -3,14 +3,16 @@ package com.fsuite.app.ui
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageCapture
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,7 +22,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,20 +38,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FlashAuto
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
-import androidx.compose.material.icons.outlined.FlashlightOn
-import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,10 +87,11 @@ import com.fsuite.app.data.ScanMode
 import com.fsuite.app.scanner.DocQuad
 import com.fsuite.app.scanner.DocumentEdgeDetector
 import com.fsuite.app.scanner.DocumentProcessor
+import com.fsuite.app.scanner.LiveScanAssessment
+import com.fsuite.app.scanner.LiveScanHint
 import com.fsuite.app.scanner.QuadStabilizer
 import com.fsuite.app.scanner.ScannedPage
 import com.fsuite.app.scanner.ScannerCameraController
-import com.fsuite.app.scanner.ScannerHardwareInfo
 import com.fsuite.app.ui.theme.BrandVolt
 import com.fsuite.app.ui.theme.BrandVoltDarkText
 import com.fsuite.app.ui.theme.BrandVoltSubtle
@@ -99,6 +100,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 @Composable
 fun ScannerScreen(
@@ -107,7 +109,7 @@ fun ScannerScreen(
     tempDir: File,
     onPageCaptured: (ScannedPage) -> Unit,
     onReviewPages: () -> Unit,
-    onClose: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -117,26 +119,37 @@ fun ScannerScreen(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
-    var torchOn by remember { mutableStateOf(false) }
-    var autoScan by remember { mutableStateOf(settings.autoScanEnabled) }
-    var showGrid by remember { mutableStateOf(settings.showGridOverlay) }
+    val autoScan = settings.autoScanEnabled
+    val showGrid = settings.showGridOverlay
     var scanMode by remember { mutableStateOf(ScanMode.DOCUMENT) }
-    var hwInfo by remember { mutableStateOf(ScannerHardwareInfo()) }
     var minZoom by remember { mutableFloatStateOf(1f) }
     var maxZoom by remember { mutableFloatStateOf(4f) }
     var currentZoom by remember { mutableFloatStateOf(1f) }
 
     // Live edge detection & rock-solid stabilized auto-capture state machine
-    val stabilizer = remember { QuadStabilizer(confirmFramesRequired = 3, maxDroppedFrames = 5, deadzoneThreshold = 0.012f) }
+    val stabilizer = remember {
+        QuadStabilizer(confirmFramesRequired = 3, maxDroppedFrames = 5, deadzoneThreshold = 0.012f)
+    }
     var smoothedQuad by remember { mutableStateOf<DocQuad?>(null) }
-    var stableSinceMs by remember { mutableLongStateOf(0L) }
+    var lastAssessment by remember { mutableStateOf<LiveScanAssessment?>(null) }
     var lastQuadRef by remember { mutableStateOf<DocQuad?>(null) }
+    var stableSinceMs by remember { mutableLongStateOf(0L) }
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
+
     var isCapturing by remember { mutableStateOf(false) }
     var capturePulse by remember { mutableStateOf(false) }
+
+    // Smart post-capture cooldown + scene-change lock to prevent double-capturing the same sheet
+    var waitingForPageTurn by remember { mutableStateOf(false) }
+    var sawDecenterOrDrop by remember { mutableStateOf(false) }
+    var lastCapturedQuad by remember { mutableStateOf<DocQuad?>(null) }
     var lastCaptureTimeMs by remember { mutableLongStateOf(0L) }
+
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
-    var statusText by remember { mutableStateOf("Align document in frame") }
+    var focusSucceeded by remember { mutableStateOf<Boolean?>(null) }
+    var statusText by remember {
+        mutableStateOf(if (autoScan) "Looking for document" else "Tap shutter to capture")
+    }
     var latestThumb by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     val animatedProgress by animateFloatAsState(
@@ -144,6 +157,45 @@ fun ScannerScreen(
         animationSpec = tween(120),
         label = "autoCaptureRing"
     )
+
+    // Smooth 60/120fps corner interpolation between ~90ms analysis frames
+    val tlAnim = remember { Animatable(Offset(0.1f, 0.1f), Offset.VectorConverter) }
+    val trAnim = remember { Animatable(Offset(0.9f, 0.1f), Offset.VectorConverter) }
+    val brAnim = remember { Animatable(Offset(0.9f, 0.9f), Offset.VectorConverter) }
+    val blAnim = remember { Animatable(Offset(0.1f, 0.9f), Offset.VectorConverter) }
+    val quadAlphaAnim = remember { Animatable(0f) }
+    var hadVisibleQuad by remember { mutableStateOf(false) }
+    var renderedQuadAspect by remember { mutableFloatStateOf(0.75f) }
+
+    LaunchedEffect(smoothedQuad) {
+        val q = smoothedQuad
+        if (q == null) {
+            hadVisibleQuad = false
+            quadAlphaAnim.animateTo(0f, tween(150))
+        } else {
+            renderedQuadAspect = q.sourceAspect
+            val tl = Offset(q.topLeft.x, q.topLeft.y)
+            val tr = Offset(q.topRight.x, q.topRight.y)
+            val br = Offset(q.bottomRight.x, q.bottomRight.y)
+            val bl = Offset(q.bottomLeft.x, q.bottomLeft.y)
+            if (!hadVisibleQuad) {
+                hadVisibleQuad = true
+                tlAnim.snapTo(tl)
+                trAnim.snapTo(tr)
+                brAnim.snapTo(br)
+                blAnim.snapTo(bl)
+                quadAlphaAnim.animateTo(1f, tween(120))
+            } else {
+                launch { tlAnim.animateTo(tl, tween(95)) }
+                launch { trAnim.animateTo(tr, tween(95)) }
+                launch { brAnim.animateTo(br, tween(95)) }
+                launch { blAnim.animateTo(bl, tween(95)) }
+                if (quadAlphaAnim.value < 1f) {
+                    launch { quadAlphaAnim.animateTo(1f, tween(95)) }
+                }
+            }
+        }
+    }
 
     // Update latest thumbnail when pages change
     LaunchedEffect(pages.size) {
@@ -160,8 +212,9 @@ fun ScannerScreen(
     // Auto-clear focus reticle
     LaunchedEffect(focusPoint) {
         if (focusPoint != null) {
-            delay(1100)
+            delay(1200)
             focusPoint = null
+            focusSucceeded = null
         }
     }
 
@@ -171,6 +224,24 @@ fun ScannerScreen(
             delay(180)
             capturePulse = false
         }
+    }
+
+    fun hintTextFor(hint: LiveScanHint): String = when (hint) {
+        LiveScanHint.LOOKING -> "Looking for document"
+        LiveScanHint.MOVE_CLOSER -> "Move closer"
+        LiveScanHint.LOW_LIGHT -> if (flashMode == ImageCapture.FLASH_MODE_ON) {
+            "Low light"
+        } else {
+            "Low light — tap Flash"
+        }
+        LiveScanHint.HOLD_STEADY -> "Hold steady..."
+        LiveScanHint.CAPTURING -> "Capturing..."
+    }
+
+    fun isQuadCentered(q: DocQuad): Boolean {
+        val cx = (q.topLeft.x + q.topRight.x + q.bottomRight.x + q.bottomLeft.x) * 0.25f
+        val cy = (q.topLeft.y + q.topRight.y + q.bottomRight.y + q.bottomLeft.y) * 0.25f
+        return cx in 0.28f..0.72f && cy in 0.28f..0.72f
     }
 
     fun vibrate(ms: Long = 35) {
@@ -190,6 +261,10 @@ fun ScannerScreen(
     fun triggerCapture(activeQuad: DocQuad?) {
         if (isCapturing) return
         isCapturing = true
+        waitingForPageTurn = true
+        sawDecenterOrDrop = false
+        lastCapturedQuad = activeQuad
+        lastCaptureTimeMs = SystemClock.elapsedRealtime()
         controller.setAnalysisPaused(true)
         stabilityProgress = 0f
         stableSinceMs = 0L
@@ -217,18 +292,21 @@ fun ScannerScreen(
                         )
                     }
                     onPageCaptured(newPage)
-                    lastCaptureTimeMs = System.currentTimeMillis()
+                    lastCaptureTimeMs = SystemClock.elapsedRealtime()
                     isCapturing = false
                     stabilizer.reset()
                     smoothedQuad = null
                     lastQuadRef = null
-                    delay(750) // clean cooldown so user can turn page without accidental double-snap
+                    lastAssessment = null
+                    delay(650) // brief cooldown so user can turn page without accidental double-snap
                     controller.setAnalysisPaused(false)
                     statusText = if (autoScan) "Ready for next page" else "Tap shutter to capture"
                 }
             },
             onError = { msg ->
                 isCapturing = false
+                waitingForPageTurn = false
+                sawDecenterOrDrop = false
                 controller.setAnalysisPaused(false)
                 statusText = msg
             }
@@ -271,59 +349,112 @@ fun ScannerScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // CameraX PreviewView
+        // CameraX PreviewView with FIT_CENTER uncropped 4:3 framing
         AndroidView(
             factory = { ctx ->
                 PreviewView(ctx).apply {
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FIT_CENTER
                     previewViewRef = this
-                    setOnTouchListener { v, event ->
-                        if (event.action == MotionEvent.ACTION_UP) {
-                            focusPoint = Offset(event.x, event.y)
-                            controller.tapToFocus(this, event.x, event.y)
-                            v.performClick()
-                        }
-                        false
-                    }
                     controller.bindScanner(
                         lifecycleOwner = lifecycleOwner,
                         previewView = this,
                         quality = settings.cameraQuality,
                         hdrBoostEnabled = settings.hdrBoostEnabled,
                         oisEnabled = settings.oisEnabled,
-                        onQuadDetected = { detected ->
+                        onFrameAnalyzed = { analysis ->
                             if (isCapturing) return@bindScanner
-                            val stableQuad = stabilizer.update(detected)
-                            smoothedQuad = stableQuad
-                            if (stableQuad != null) {
-                                val now = System.currentTimeMillis()
-                                val cooledDown = now - lastCaptureTimeMs > 1800L
-                                if (autoScan && cooledDown && stableQuad.confidence >= 0.65f) {
-                                    val prev = lastQuadRef
-                                    if (prev == null || prev.avgCornerDelta(stableQuad) > 0.024f) {
-                                        lastQuadRef = stableQuad
-                                        stableSinceMs = now
-                                        stabilityProgress = 0.06f
-                                        statusText = "Hold steady..."
-                                    } else {
-                                        val elapsed = (now - stableSinceMs).coerceAtLeast(0L)
-                                        val frac = (elapsed.toFloat() / settings.autoCaptureDelayMs.toFloat()).coerceIn(0f, 1f)
-                                        stabilityProgress = frac
-                                        statusText = if (frac > 0.72f) "Capturing..." else "Locked — hold steady"
-                                        if (frac >= 1f) {
-                                            triggerCapture(stableQuad)
-                                        }
-                                    }
+                            val assessment = stabilizer.updateWithAssessment(analysis)
+                            lastAssessment = assessment
+                            smoothedQuad = assessment.quad
+
+                            val now = SystemClock.elapsedRealtime()
+
+                            if (waitingForPageTurn) {
+                                val elapsedSinceCapture = now - lastCaptureTimeMs
+                                val q = assessment.quad
+                                val prevCaptured = lastCapturedQuad
+                                if (q == null ||
+                                    analysis.motionScore >= 6f ||
+                                    (prevCaptured != null && q.avgCornerDelta(prevCaptured) > 0.045f) ||
+                                    !isQuadCentered(q)
+                                ) {
+                                    sawDecenterOrDrop = true
+                                }
+
+                                val unlockedByScene = assessment.sceneChanged && elapsedSinceCapture >= 650L
+                                val unlockedByTimeoutRecenter = elapsedSinceCapture >= 2400L &&
+                                    sawDecenterOrDrop &&
+                                    q != null &&
+                                    isQuadCentered(q)
+
+                                if (unlockedByScene || unlockedByTimeoutRecenter) {
+                                    waitingForPageTurn = false
+                                    sawDecenterOrDrop = false
+                                    lastQuadRef = null
+                                    stableSinceMs = 0L
+                                    stabilityProgress = 0f
                                 } else {
                                     stabilityProgress = 0f
-                                    statusText = if (autoScan) "Document locked" else "Ready to scan"
+                                    stableSinceMs = 0L
+                                    statusText = when {
+                                        !autoScan -> "Tap shutter to capture"
+                                        assessment.hint == LiveScanHint.LOW_LIGHT -> hintTextFor(LiveScanHint.LOW_LIGHT)
+                                        assessment.hint == LiveScanHint.LOOKING -> hintTextFor(LiveScanHint.LOOKING)
+                                        else -> "Ready for next page"
+                                    }
+                                    return@bindScanner
                                 }
-                            } else {
+                            }
+
+                            val q = assessment.quad
+                            if (!autoScan) {
                                 lastQuadRef = null
                                 stableSinceMs = 0L
                                 stabilityProgress = 0f
-                                statusText = if (autoScan) "Looking for document..." else "Tap shutter to capture"
+                                statusText = when (assessment.hint) {
+                                    LiveScanHint.MOVE_CLOSER,
+                                    LiveScanHint.LOW_LIGHT,
+                                    LiveScanHint.LOOKING -> hintTextFor(assessment.hint)
+                                    LiveScanHint.HOLD_STEADY,
+                                    LiveScanHint.CAPTURING -> "Tap shutter to capture"
+                                }
+                                return@bindScanner
+                            }
+
+                            if (q == null ||
+                                assessment.hint == LiveScanHint.LOOKING ||
+                                assessment.hint == LiveScanHint.MOVE_CLOSER ||
+                                assessment.hint == LiveScanHint.LOW_LIGHT
+                            ) {
+                                lastQuadRef = null
+                                stableSinceMs = 0L
+                                stabilityProgress = 0f
+                                statusText = hintTextFor(assessment.hint)
+                                return@bindScanner
+                            }
+
+                            val prev = lastQuadRef
+                            if (prev == null || prev.avgCornerDelta(q) > 0.024f) {
+                                lastQuadRef = q
+                                stableSinceMs = now
+                                stabilityProgress = 0.08f
+                                statusText = hintTextFor(LiveScanHint.HOLD_STEADY)
+                            } else {
+                                val elapsed = (now - stableSinceMs).coerceAtLeast(0L)
+                                val frac = (elapsed.toFloat() / settings.autoCaptureDelayMs.toFloat()).coerceIn(0f, 1f)
+                                if (frac >= 1f && assessment.readyToCapture) {
+                                    stabilityProgress = 1f
+                                    statusText = hintTextFor(LiveScanHint.CAPTURING)
+                                    triggerCapture(q)
+                                } else {
+                                    stabilityProgress = if (assessment.readyToCapture) frac else frac.coerceAtMost(0.92f)
+                                    statusText = if (frac > 0.78f && assessment.readyToCapture) {
+                                        hintTextFor(LiveScanHint.CAPTURING)
+                                    } else {
+                                        hintTextFor(LiveScanHint.HOLD_STEADY)
+                                    }
+                                }
                             }
                         },
                         onZoomBoundsReady = { mn, mx, cur ->
@@ -331,17 +462,63 @@ fun ScannerScreen(
                             maxZoom = mx
                             currentZoom = cur
                         },
-                        onHardwareReady = { hwInfo = it },
                         onError = { statusText = it }
                     )
                 }
             },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Dedicated gesture layer above PreviewView for clean pinch-to-zoom and tap-to-focus
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        if (zoom != 1f) {
-                            currentZoom = controller.setZoomRatio((currentZoom * zoom).coerceIn(minZoom, maxZoom))
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        var lastPos = startPos
+                        var maxPointers = 1
+                        var movedBeyondSlop = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val activeCount = event.changes.count { it.pressed }
+                            if (event.changes.size > maxPointers) {
+                                maxPointers = event.changes.size
+                            }
+                            if (activeCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (abs(zoomChange - 1f) > 0.005f) {
+                                    movedBeyondSlop = true
+                                    currentZoom = controller.setZoomRatio(
+                                        (currentZoom * zoomChange).coerceIn(minZoom, maxZoom)
+                                    )
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (event.changes.size == 1) {
+                                val ch = event.changes[0]
+                                lastPos = ch.position
+                                if ((ch.position - startPos).getDistance() > viewConfiguration.touchSlop) {
+                                    movedBeyondSlop = true
+                                }
+                            }
+                            if (activeCount == 0) break
+                        }
+
+                        if (maxPointers == 1 && !movedBeyondSlop) {
+                            focusPoint = lastPos
+                            focusSucceeded = null
+                            previewViewRef?.let { pv ->
+                                controller.tapToFocus(
+                                    previewView = pv,
+                                    localX = lastPos.x,
+                                    localY = lastPos.y,
+                                    lockAeOnSettle = true
+                                ) { ok ->
+                                    focusSucceeded = ok
+                                }
+                            }
                         }
                     }
                 }
@@ -360,10 +537,11 @@ fun ScannerScreen(
                 drawLine(gridColor, Offset(0f, h * 2f / 3f), Offset(w, h * 2f / 3f), 1f)
             }
 
-            smoothedQuad?.let { q ->
+            val quadAlpha = quadAlphaAnim.value
+            if (quadAlpha > 0.01f) {
                 // Map normalized sourceAspect (4:3) coordinates accurately to FIT_CENTER canvas space
                 val viewAspect = w / h.coerceAtLeast(1f)
-                val srcAspect = q.sourceAspect.coerceAtLeast(0.1f)
+                val srcAspect = renderedQuadAspect.coerceAtLeast(0.1f)
                 val drawW: Float
                 val drawH: Float
                 if (srcAspect > viewAspect) {
@@ -376,15 +554,15 @@ fun ScannerScreen(
                 val offsetX = (w - drawW) * 0.5f
                 val offsetY = (h - drawH) * 0.5f
 
-                fun mapPt(pt: android.graphics.PointF) = Offset(
+                fun mapNorm(pt: Offset) = Offset(
                     x = offsetX + pt.x * drawW,
                     y = offsetY + pt.y * drawH
                 )
 
-                val p1 = mapPt(q.topLeft)
-                val p2 = mapPt(q.topRight)
-                val p3 = mapPt(q.bottomRight)
-                val p4 = mapPt(q.bottomLeft)
+                val p1 = mapNorm(tlAnim.value)
+                val p2 = mapNorm(trAnim.value)
+                val p3 = mapNorm(brAnim.value)
+                val p4 = mapNorm(blAnim.value)
 
                 val poly = Path().apply {
                     moveTo(p1.x, p1.y)
@@ -393,25 +571,40 @@ fun ScannerScreen(
                     lineTo(p4.x, p4.y)
                     close()
                 }
-                drawPath(poly, BrandVoltSubtle.copy(alpha = 0.08f + animatedProgress * 0.12f))
+                drawPath(
+                    poly,
+                    BrandVoltSubtle.copy(alpha = (0.08f + animatedProgress * 0.12f) * quadAlpha)
+                )
                 drawPath(
                     path = poly,
-                    color = BrandVoltSubtle,
+                    color = BrandVoltSubtle.copy(alpha = quadAlpha),
                     style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 listOf(p1, p2, p3, p4).forEach { corner ->
-                    drawCircle(BrandVoltSubtle, radius = 6.dp.toPx(), center = corner)
-                    drawCircle(Color.Black, radius = 2.5.dp.toPx(), center = corner)
+                    drawCircle(
+                        BrandVoltSubtle.copy(alpha = quadAlpha),
+                        radius = 6.dp.toPx(),
+                        center = corner
+                    )
+                    drawCircle(
+                        Color.Black.copy(alpha = quadAlpha),
+                        radius = 2.5.dp.toPx(),
+                        center = corner
+                    )
                 }
             }
 
             // Tap-to-focus ring
             focusPoint?.let { pt ->
+                val ringColor = if (focusSucceeded == true) BrandVoltSubtle else BrandVolt
                 drawCircle(
-                    color = BrandVolt,
+                    color = ringColor,
                     radius = 28.dp.toPx(),
                     center = pt,
-                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f)))
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = if (focusSucceeded == true) null else PathEffect.dashPathEffect(floatArrayOf(14f, 8f))
+                    )
                 )
             }
         }
@@ -430,13 +623,18 @@ fun ScannerScreen(
             )
         }
 
-        // Clean minimal top controls bar (single unified Flash control)
+        // Clean minimal top controls bar (single unified Flash control in top-right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.42f))
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End
         ) {
@@ -454,7 +652,8 @@ fun ScannerScreen(
             }
         }
 
-        // Live status pill only (HQ ISP / hardware label removed)
+        // Calm live status pill
+        val pillHighlighted = smoothedQuad != null || lastAssessment?.hint == LiveScanHint.LOW_LIGHT
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -468,7 +667,7 @@ fun ScannerScreen(
                     .background(Color.Black.copy(alpha = 0.58f))
                     .border(
                         1.dp,
-                        if (smoothedQuad != null) BrandVoltSubtle.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
+                        if (pillHighlighted) BrandVoltSubtle.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
                         RoundedCornerShape(999.dp)
                     )
                     .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -489,7 +688,12 @@ fun ScannerScreen(
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.62f))
                 .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 18.dp),
+                .padding(top = 12.dp, bottom = 18.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             LazyRow(
