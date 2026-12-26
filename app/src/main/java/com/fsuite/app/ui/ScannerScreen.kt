@@ -126,15 +126,21 @@ fun ScannerScreen(
     var maxZoom by remember { mutableFloatStateOf(4f) }
     var currentZoom by remember { mutableFloatStateOf(1f) }
 
-    // Live edge detection & rock-solid stabilized auto-capture state machine
+    // Live edge detection & rock-solid stabilized single-shot auto-capture state machine
     val stabilizer = remember {
-        QuadStabilizer(confirmFramesRequired = 3, maxDroppedFrames = 5, deadzoneThreshold = 0.012f)
+        QuadStabilizer(confirmFramesRequired = 4, maxDroppedFrames = 5, deadzoneThreshold = 0.010f)
     }
     var smoothedQuad by remember { mutableStateOf<DocQuad?>(null) }
     var lastAssessment by remember { mutableStateOf<LiveScanAssessment?>(null) }
     var lastQuadRef by remember { mutableStateOf<DocQuad?>(null) }
     var stableSinceMs by remember { mutableLongStateOf(0L) }
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
+    var autoFocusedForQuad by remember { mutableStateOf(false) }
+    var lastAutoFocusMs by remember { mutableLongStateOf(0L) }
+    // Take a moment to properly focus & verify page layout so captures succeed in one clean shot
+    val settleDelayMs = remember(settings.autoCaptureDelayMs) {
+        maxOf(settings.autoCaptureDelayMs.toLong(), 1600L)
+    }
 
     var isCapturing by remember { mutableStateOf(false) }
     var capturePulse by remember { mutableStateOf(false) }
@@ -186,12 +192,12 @@ fun ScannerScreen(
                 blAnim.snapTo(bl)
                 quadAlphaAnim.animateTo(1f, tween(120))
             } else {
-                launch { tlAnim.animateTo(tl, tween(95)) }
-                launch { trAnim.animateTo(tr, tween(95)) }
-                launch { brAnim.animateTo(br, tween(95)) }
-                launch { blAnim.animateTo(bl, tween(95)) }
+                launch { tlAnim.animateTo(tl, tween(115)) }
+                launch { trAnim.animateTo(tr, tween(115)) }
+                launch { brAnim.animateTo(br, tween(115)) }
+                launch { blAnim.animateTo(bl, tween(115)) }
                 if (quadAlphaAnim.value < 1f) {
-                    launch { quadAlphaAnim.animateTo(1f, tween(95)) }
+                    launch { quadAlphaAnim.animateTo(1f, tween(115)) }
                 }
             }
         }
@@ -268,6 +274,7 @@ fun ScannerScreen(
         controller.setAnalysisPaused(true)
         stabilityProgress = 0f
         stableSinceMs = 0L
+        autoFocusedForQuad = false
         statusText = "Capturing..."
         capturePulse = true
         vibrate(40)
@@ -394,9 +401,11 @@ fun ScannerScreen(
                                     lastQuadRef = null
                                     stableSinceMs = 0L
                                     stabilityProgress = 0f
+                                    autoFocusedForQuad = false
                                 } else {
                                     stabilityProgress = 0f
                                     stableSinceMs = 0L
+                                    autoFocusedForQuad = false
                                     statusText = when {
                                         !autoScan -> "Tap shutter to capture"
                                         assessment.hint == LiveScanHint.LOW_LIGHT -> hintTextFor(LiveScanHint.LOW_LIGHT)
@@ -412,6 +421,7 @@ fun ScannerScreen(
                                 lastQuadRef = null
                                 stableSinceMs = 0L
                                 stabilityProgress = 0f
+                                autoFocusedForQuad = false
                                 statusText = when (assessment.hint) {
                                     LiveScanHint.MOVE_CLOSER,
                                     LiveScanHint.LOW_LIGHT,
@@ -430,29 +440,72 @@ fun ScannerScreen(
                                 lastQuadRef = null
                                 stableSinceMs = 0L
                                 stabilityProgress = 0f
+                                autoFocusedForQuad = false
                                 statusText = hintTextFor(assessment.hint)
                                 return@bindScanner
                             }
 
                             val prev = lastQuadRef
-                            if (prev == null || prev.avgCornerDelta(q) > 0.024f) {
+                            if (prev == null || prev.avgCornerDelta(q) > 0.016f) {
                                 lastQuadRef = q
                                 stableSinceMs = now
-                                stabilityProgress = 0.08f
-                                statusText = hintTextFor(LiveScanHint.HOLD_STEADY)
+                                stabilityProgress = 0f
+                                autoFocusedForQuad = false
+                                statusText = "Hold steady — focusing..."
+                                // Quietly trigger AF/AE lock on the center of the detected page once settled
+                                val pv = previewViewRef
+                                if (pv != null && pv.width > 0 && pv.height > 0 && (now - lastAutoFocusMs) > 1800L) {
+                                    lastAutoFocusMs = now
+                                    autoFocusedForQuad = true
+                                    val viewAspect = pv.width.toFloat() / pv.height.toFloat().coerceAtLeast(1f)
+                                    val srcAspect = q.sourceAspect.coerceAtLeast(0.1f)
+                                    val drawW = if (srcAspect > viewAspect) pv.width.toFloat() else pv.height.toFloat() * srcAspect
+                                    val drawH = if (srcAspect > viewAspect) pv.width.toFloat() / srcAspect else pv.height.toFloat()
+                                    val offX = (pv.width.toFloat() - drawW) * 0.5f
+                                    val offY = (pv.height.toFloat() - drawH) * 0.5f
+                                    val cx = (q.topLeft.x + q.topRight.x + q.bottomRight.x + q.bottomLeft.x) * 0.25f
+                                    val cy = (q.topLeft.y + q.topRight.y + q.bottomRight.y + q.bottomLeft.y) * 0.25f
+                                    controller.tapToFocus(
+                                        previewView = pv,
+                                        localX = offX + cx * drawW,
+                                        localY = offY + cy * drawH,
+                                        lockAeOnSettle = true
+                                    ) {}
+                                }
                             } else {
+                                if (!autoFocusedForQuad && (now - lastAutoFocusMs) > 1800L) {
+                                    val pv = previewViewRef
+                                    if (pv != null && pv.width > 0 && pv.height > 0) {
+                                        lastAutoFocusMs = now
+                                        autoFocusedForQuad = true
+                                        val viewAspect = pv.width.toFloat() / pv.height.toFloat().coerceAtLeast(1f)
+                                        val srcAspect = q.sourceAspect.coerceAtLeast(0.1f)
+                                        val drawW = if (srcAspect > viewAspect) pv.width.toFloat() else pv.height.toFloat() * srcAspect
+                                        val drawH = if (srcAspect > viewAspect) pv.width.toFloat() / srcAspect else pv.height.toFloat()
+                                        val offX = (pv.width.toFloat() - drawW) * 0.5f
+                                        val offY = (pv.height.toFloat() - drawH) * 0.5f
+                                        val cx = (q.topLeft.x + q.topRight.x + q.bottomRight.x + q.bottomLeft.x) * 0.25f
+                                        val cy = (q.topLeft.y + q.topRight.y + q.bottomRight.y + q.bottomLeft.y) * 0.25f
+                                        controller.tapToFocus(
+                                            previewView = pv,
+                                            localX = offX + cx * drawW,
+                                            localY = offY + cy * drawH,
+                                            lockAeOnSettle = true
+                                        ) {}
+                                    }
+                                }
                                 val elapsed = (now - stableSinceMs).coerceAtLeast(0L)
-                                val frac = (elapsed.toFloat() / settings.autoCaptureDelayMs.toFloat()).coerceIn(0f, 1f)
+                                val frac = (elapsed.toFloat() / settleDelayMs.toFloat()).coerceIn(0f, 1f)
                                 if (frac >= 1f && assessment.readyToCapture) {
                                     stabilityProgress = 1f
                                     statusText = hintTextFor(LiveScanHint.CAPTURING)
                                     triggerCapture(q)
                                 } else {
-                                    stabilityProgress = if (assessment.readyToCapture) frac else frac.coerceAtMost(0.92f)
-                                    statusText = if (frac > 0.78f && assessment.readyToCapture) {
-                                        hintTextFor(LiveScanHint.CAPTURING)
-                                    } else {
-                                        hintTextFor(LiveScanHint.HOLD_STEADY)
+                                    stabilityProgress = if (assessment.readyToCapture) frac else frac.coerceAtMost(0.90f)
+                                    statusText = when {
+                                        frac > 0.85f && assessment.readyToCapture -> hintTextFor(LiveScanHint.CAPTURING)
+                                        frac < 0.35f -> "Hold steady — focusing..."
+                                        else -> hintTextFor(LiveScanHint.HOLD_STEADY)
                                     }
                                 }
                             }
@@ -571,24 +624,49 @@ fun ScannerScreen(
                     lineTo(p4.x, p4.y)
                     close()
                 }
-                drawPath(
-                    poly,
-                    BrandVoltSubtle.copy(alpha = (0.08f + animatedProgress * 0.12f) * quadAlpha)
-                )
+                // Adobe Scan-style clean 4-corner live viewfinder: subtle translucent fill,
+                // crisp thin connecting lines, and gliding circular corner dots/rings.
+                val lockFactor = animatedProgress.coerceIn(0f, 1f)
+                val fillAlpha = (0.03f + lockFactor * 0.09f) * quadAlpha
+                val lineColor = if (lockFactor > 0.08f) {
+                    BrandVoltSubtle.copy(alpha = (0.72f + lockFactor * 0.28f) * quadAlpha)
+                } else {
+                    Color.White.copy(alpha = 0.65f * quadAlpha)
+                }
+                val lineWidth = (1.6f + lockFactor * 0.8f).dp.toPx()
+
+                drawPath(poly, BrandVoltSubtle.copy(alpha = fillAlpha))
                 drawPath(
                     path = poly,
-                    color = BrandVoltSubtle.copy(alpha = quadAlpha),
-                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    color = lineColor,
+                    style = Stroke(width = lineWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
+
+                val outerRadius = (9.5f - lockFactor * 1.8f).dp.toPx()
+                val innerRadius = (4.2f + lockFactor * 0.8f).dp.toPx()
+                val haloRadius = (14.5f - lockFactor * 2.0f).dp.toPx()
+                val dotFill = if (lockFactor > 0.08f) {
+                    BrandVoltSubtle.copy(alpha = quadAlpha)
+                } else {
+                    Color.White.copy(alpha = 0.90f * quadAlpha)
+                }
                 listOf(p1, p2, p3, p4).forEach { corner ->
+                    if (lockFactor > 0.04f) {
+                        drawCircle(
+                            color = BrandVoltSubtle.copy(alpha = (0.14f + lockFactor * 0.14f) * quadAlpha),
+                            radius = haloRadius,
+                            center = corner
+                        )
+                    }
                     drawCircle(
-                        BrandVoltSubtle.copy(alpha = quadAlpha),
-                        radius = 6.dp.toPx(),
-                        center = corner
+                        color = Color.White.copy(alpha = 0.92f * quadAlpha),
+                        radius = outerRadius,
+                        center = corner,
+                        style = Stroke(width = 1.8.dp.toPx())
                     )
                     drawCircle(
-                        Color.Black.copy(alpha = quadAlpha),
-                        radius = 2.5.dp.toPx(),
+                        color = dotFill,
+                        radius = innerRadius,
                         center = corner
                     )
                 }

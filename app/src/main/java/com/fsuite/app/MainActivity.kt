@@ -182,6 +182,8 @@ class MainActivity : ComponentActivity() {
             // Multi-page scan session
             val scanPages = remember { mutableStateListOf<ScannedPage>() }
             var retakePageIndex by remember { mutableIntStateOf(-1) }
+            // After tapping "Keep scan", stay inside the camera so users can capture multiple pages back-to-back
+            var continuousMultiPageMode by remember { mutableStateOf(false) }
             var isSavingPdf by remember { mutableStateOf(false) }
             var saveProgressText by remember { mutableStateOf("") }
             var saveProgressFraction by remember { mutableFloatStateOf(0f) }
@@ -561,8 +563,8 @@ class MainActivity : ComponentActivity() {
             }
 
             fun startScanner() {
-                // Launch F-Suite's custom auto-scan camera directly — 100% BrandVolt theme,
-                // single auto-capture mode, zero Google blue UI, zero hardcoded ML Kit labels!
+                // Fresh scan session: capture 1 page then auto-open edge adjustment review
+                continuousMultiPageMode = false
                 startCameraXFallback()
             }
 
@@ -1096,15 +1098,19 @@ class MainActivity : ComponentActivity() {
                                 pages = scanPages,
                                 tempDir = docRepo.tempScansDir,
                                 onPageCaptured = { page ->
-                                    if (retakePageIndex in scanPages.indices) {
+                                    val wasRetake = retakePageIndex in scanPages.indices
+                                    if (wasRetake) {
                                         scanPages[retakePageIndex] = page
                                         retakePageIndex = -1
                                     } else {
                                         scanPages.add(page)
                                     }
                                     docRepo.savePendingScanSession(scanPages.toList())
-                                    // Match Adobe Scan: immediately open edge-adjustment screen after capturing a page
-                                    activeScreen = ActiveScreen.ScanReview
+                                    // First scan or retake: open edge-adjustment screen immediately.
+                                    // After "Keep scan": stay in camera for fast continuous multi-page capture.
+                                    if (wasRetake || !continuousMultiPageMode) {
+                                        activeScreen = ActiveScreen.ScanReview
+                                    }
                                 },
                                 onReviewPages = {
                                     retakePageIndex = -1
@@ -1141,17 +1147,19 @@ class MainActivity : ComponentActivity() {
                                 onDiscardAll = {
                                     scanPages.clear()
                                     retakePageIndex = -1
+                                    continuousMultiPageMode = false
                                     docRepo.clearPendingScanSession()
                                     scope.launch { docRepo.clearScanTempFiles() }
                                     activeScreen = ActiveScreen.Tabs
                                 },
                                 onKeepScanning = {
                                     retakePageIndex = -1
-                                    startScanner()
+                                    continuousMultiPageMode = true
+                                    startCameraXFallback()
                                 },
                                 onRetakePage = { idx ->
                                     retakePageIndex = idx
-                                    startScanner()
+                                    startCameraXFallback()
                                 },
                                 onSavePdf = { baseName, pageSize, destTreeUri ->
                                     if (scanPages.isEmpty() || isSavingPdf) return@ScanReviewScreen
@@ -1207,6 +1215,7 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             scanPages.clear()
+                                            continuousMultiPageMode = false
                                             docRepo.clearPendingScanSession()
                                             docRepo.clearScanTempFiles()
                                             Toast.makeText(context, savedNotice, Toast.LENGTH_SHORT).show()
@@ -1775,13 +1784,15 @@ class MainActivity : ComponentActivity() {
                                     .align(Alignment.Center)
                                     .size(92.dp)
                                     .clip(RoundedCornerShape(26.dp))
-                                    .background(Color(0xFF0D1015)),
+                                    .background(Color(0xFFF6F7F9))
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(26.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 androidx.compose.foundation.Image(
-                                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_foreground),
+                                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.fsuite_logo),
                                     contentDescription = "F-Suite",
-                                    modifier = Modifier.size(88.dp)
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                             Text(

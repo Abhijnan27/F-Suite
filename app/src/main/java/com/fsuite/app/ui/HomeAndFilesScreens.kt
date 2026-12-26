@@ -164,13 +164,15 @@ fun HomeScreen(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0D1015)),
+                    .background(Color(0xFFF6F7F9))
+                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.ic_launcher_foreground),
+                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.fsuite_logo),
                     contentDescription = "F-Suite logo",
-                    modifier = Modifier.size(38.dp)
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -1098,13 +1100,15 @@ fun GmailSignInGateScreen(
                 modifier = Modifier
                     .size(76.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF0D1015)),
+                    .background(Color(0xFFF6F7F9))
+                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(22.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
-                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.ic_launcher_foreground),
+                    painter = androidx.compose.ui.res.painterResource(id = com.fsuite.app.R.drawable.fsuite_logo),
                     contentDescription = "F-Suite",
-                    modifier = Modifier.size(72.dp)
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             Spacer(Modifier.height(24.dp))
