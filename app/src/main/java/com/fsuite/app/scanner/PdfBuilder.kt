@@ -1,23 +1,38 @@
 package com.fsuite.app.scanner
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.fsuite.app.data.PdfPageSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 object PdfBuilder {
 
+    private const val SCAN_RENDER_MAX_DIM = 1850
+    private const val PAGE_CANVAS_SCALE = 2.5f
+    private const val PAGE_MARGIN_PT = 18f
+    private const val ADAPTIVE_HIGH_RES_PIXELS = 3_000_000L
+    private const val SCAN_JPEG_QUALITY_STANDARD = 82
+    private const val SCAN_JPEG_QUALITY_LARGE = 78
+
+    private const val MERGE_MAX_DIM = 1600
+    private const val MERGE_JPEG_QUALITY = 82
+    private const val STREAM_BUFFER_BYTES = 64 * 1024
+    private const val JPEG_BUFFER_BYTES = 256 * 1024
+
     /**
-     * Builds a crisp multi-page PDF from scanned pages into [outputFile].
+     * Builds a crisp multi-page PDF from scanned pages into [outputFile] using direct
+     * /Filter /DCTDecode JPEG embedding via [CompactJpegPdfWriter].
      */
     suspend fun createPdfFromPages(
         pages: List<ScannedPage>,
@@ -28,101 +43,171 @@ object PdfBuilder {
         require(pages.isNotEmpty()) { "At least one scanned page is required." }
         outputFile.parentFile?.mkdirs()
 
-        val document = PdfDocument()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
         try {
-            pages.forEachIndexed { index, page ->
-                withContext(Dispatchers.Main) { onProgress(index + 1, pages.size) }
-                val bmp = DocumentProcessor.renderProcessedPage(page, maxDim = 2000)
-                    ?: return@forEachIndexed
+            FileOutputStream(outputFile).buffered(STREAM_BUFFER_BYTES).use { fos ->
+                val writer = CompactJpegPdfWriter(fos)
+                val baos = ByteArrayOutputStream(JPEG_BUFFER_BYTES)
 
-                val (pdfW, pdfH) = when (pageSize) {
-                    PdfPageSize.FIT_IMAGE -> {
-                        // Scale longest edge cleanly to ~842pt for consistent viewing & printing
-                        val scale = 842f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
-                        (bmp.width * scale).toInt().coerceAtLeast(200) to
-                            (bmp.height * scale).toInt().coerceAtLeast(200)
+                pages.forEachIndexed { index, page ->
+                    withContext(Dispatchers.Main) { onProgress(index + 1, pages.size) }
+                    val bmp = DocumentProcessor.renderProcessedPage(page, maxDim = SCAN_RENDER_MAX_DIM)
+                        ?: return@forEachIndexed
+
+                    val (pdfW, pdfH) = resolvePageDimensionsPt(bmp.width, bmp.height, pageSize)
+                    val pageBmp = composePageBitmap(bmp, pdfW, pdfH, pageSize, paint)
+                    val pixelCount = pageBmp.width.toLong() * pageBmp.height.toLong()
+                    val quality = if (pixelCount > ADAPTIVE_HIGH_RES_PIXELS) {
+                        SCAN_JPEG_QUALITY_LARGE
+                    } else {
+                        SCAN_JPEG_QUALITY_STANDARD
                     }
-                    else -> {
-                        if (bmp.width > bmp.height) {
-                            pageSize.heightPt to pageSize.widthPt
-                        } else {
-                            pageSize.widthPt to pageSize.heightPt
-                        }
-                    }
+                    writeBitmapAsJpegPage(
+                        writer = writer,
+                        baos = baos,
+                        bitmap = pageBmp,
+                        pageWpt = pdfW,
+                        pageHpt = pdfH,
+                        quality = quality
+                    )
                 }
 
-                val info = PdfDocument.PageInfo.Builder(pdfW, pdfH, index + 1).create()
-                val pdfPage = document.startPage(info)
-                val canvas = pdfPage.canvas
-                canvas.drawColor(Color.WHITE)
-
-                val margin = if (pageSize == PdfPageSize.FIT_IMAGE) 0f else 18f
-                val availW = (pdfW - margin * 2f).coerceAtLeast(1f)
-                val availH = (pdfH - margin * 2f).coerceAtLeast(1f)
-                val fitScale = min(availW / bmp.width, availH / bmp.height)
-                val drawW = bmp.width * fitScale
-                val drawH = bmp.height * fitScale
-                val left = (pdfW - drawW) * 0.5f
-                val top = (pdfH - drawH) * 0.5f
-                canvas.drawBitmap(bmp, null, RectF(left, top, left + drawW, top + drawH), paint)
-
-                document.finishPage(pdfPage)
-                bmp.recycle()
+                writer.finish()
             }
-
-            FileOutputStream(outputFile).use { fos ->
-                document.writeTo(fos)
-            }
-        } finally {
-            document.close()
+        } catch (t: Throwable) {
+            outputFile.delete()
+            throw t
         }
         outputFile
     }
 
     /**
-     * Merges multiple existing PDF files into one combined PDF.
+     * Merges multiple existing PDF files into one compact combined PDF via [CompactJpegPdfWriter].
      */
     suspend fun mergePdfs(inputFiles: List<File>, outputFile: File): File = withContext(Dispatchers.IO) {
-        val outDoc = PdfDocument()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        var pageNum = 1
+        outputFile.parentFile?.mkdirs()
+
         try {
-            inputFiles.forEach { file ->
-                if (!file.exists()) return@forEach
-                val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                fd.use {
-                    val renderer = PdfRenderer(it)
-                    renderer.use { r ->
-                        for (i in 0 until r.pageCount) {
-                            val srcPage = r.openPage(i)
-                            srcPage.use { p ->
-                                val w = p.width
-                                val h = p.height
-                                val renderScale = (1600f / maxOf(w, h).coerceAtLeast(1)).coerceIn(1f, 2.5f)
-                                val bmp = Bitmap.createBitmap(
-                                    (w * renderScale).toInt().coerceAtLeast(1),
-                                    (h * renderScale).toInt().coerceAtLeast(1),
-                                    Bitmap.Config.ARGB_8888
-                                )
-                                bmp.eraseColor(Color.WHITE)
-                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                val outInfo = PdfDocument.PageInfo.Builder(w, h, pageNum++).create()
-                                val outPage = outDoc.startPage(outInfo)
-                                outPage.canvas.drawBitmap(bmp, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), paint)
-                                outDoc.finishPage(outPage)
-                                bmp.recycle()
+            FileOutputStream(outputFile).buffered(STREAM_BUFFER_BYTES).use { fos ->
+                val writer = CompactJpegPdfWriter(fos)
+                val baos = ByteArrayOutputStream(JPEG_BUFFER_BYTES)
+
+                inputFiles.forEach { file ->
+                    if (!file.exists()) return@forEach
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                        PdfRenderer(fd).use { renderer ->
+                            for (i in 0 until renderer.pageCount) {
+                                renderer.openPage(i).use { p ->
+                                    val origW = p.width.coerceAtLeast(1)
+                                    val origH = p.height.coerceAtLeast(1)
+                                    val renderScale = (MERGE_MAX_DIM.toFloat() / maxOf(origW, origH))
+                                        .coerceAtMost(2.5f)
+                                    val rw = (origW * renderScale).roundToInt().coerceAtLeast(1)
+                                    val rh = (origH * renderScale).roundToInt().coerceAtLeast(1)
+                                    val bmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+                                    try {
+                                        bmp.eraseColor(Color.WHITE)
+                                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                    } catch (t: Throwable) {
+                                        if (!bmp.isRecycled) bmp.recycle()
+                                        throw t
+                                    }
+                                    writeBitmapAsJpegPage(
+                                        writer = writer,
+                                        baos = baos,
+                                        bitmap = bmp,
+                                        pageWpt = origW,
+                                        pageHpt = origH,
+                                        quality = MERGE_JPEG_QUALITY
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                writer.finish()
             }
-            outputFile.parentFile?.mkdirs()
-            FileOutputStream(outputFile).use { fos -> outDoc.writeTo(fos) }
-        } finally {
-            outDoc.close()
+        } catch (t: Throwable) {
+            outputFile.delete()
+            throw t
         }
         outputFile
+    }
+
+    private fun resolvePageDimensionsPt(
+        bmpW: Int,
+        bmpH: Int,
+        pageSize: PdfPageSize
+    ): Pair<Int, Int> {
+        return when (pageSize) {
+            PdfPageSize.FIT_IMAGE -> {
+                val scale = 842f / maxOf(bmpW, bmpH).coerceAtLeast(1)
+                (bmpW * scale).roundToInt().coerceAtLeast(200) to
+                    (bmpH * scale).roundToInt().coerceAtLeast(200)
+            }
+            else -> {
+                if (bmpW > bmpH) {
+                    pageSize.heightPt to pageSize.widthPt
+                } else {
+                    pageSize.widthPt to pageSize.heightPt
+                }
+            }
+        }
+    }
+
+    private fun composePageBitmap(
+        src: Bitmap,
+        pdfW: Int,
+        pdfH: Int,
+        pageSize: PdfPageSize,
+        paint: Paint
+    ): Bitmap {
+        if (pageSize == PdfPageSize.FIT_IMAGE) {
+            return src
+        }
+        val pxW = (pdfW * PAGE_CANVAS_SCALE).roundToInt().coerceAtLeast(1)
+        val pxH = (pdfH * PAGE_CANVAS_SCALE).roundToInt().coerceAtLeast(1)
+        val out = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(out)
+            canvas.drawColor(Color.WHITE)
+
+            val marginPx = PAGE_MARGIN_PT * PAGE_CANVAS_SCALE
+            val availW = (pxW - marginPx * 2f).coerceAtLeast(1f)
+            val availH = (pxH - marginPx * 2f).coerceAtLeast(1f)
+            val fitScale = min(availW / src.width, availH / src.height)
+            val drawW = src.width * fitScale
+            val drawH = src.height * fitScale
+            val left = (pxW - drawW) * 0.5f
+            val top = (pxH - drawH) * 0.5f
+            canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
+        } catch (t: Throwable) {
+            if (!out.isRecycled) out.recycle()
+            throw t
+        } finally {
+            if (!src.isRecycled) src.recycle()
+        }
+        return out
+    }
+
+    private fun writeBitmapAsJpegPage(
+        writer: CompactJpegPdfWriter,
+        baos: ByteArrayOutputStream,
+        bitmap: Bitmap,
+        pageWpt: Int,
+        pageHpt: Int,
+        quality: Int
+    ) {
+        val pxW = bitmap.width.coerceAtLeast(1)
+        val pxH = bitmap.height.coerceAtLeast(1)
+        try {
+            baos.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        writer.addJpegPage(baos.toByteArray(), pxW, pxH, pageWpt, pageHpt)
     }
 }
