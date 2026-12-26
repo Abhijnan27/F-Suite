@@ -266,7 +266,36 @@ object PdfSecurityTools {
         require(password.isNotEmpty()) { "Password cannot be empty" }
         outputFile.parentFile?.mkdirs()
 
-        // Permission bits per ISO 32000-1 Table 22 (1-based bits: 3=print, 5=copy, 7-8=reserved)
+        // Primary: Lossless ISO 32000-1 AES-128 encryption via TomRoush/PdfBox-Android (zero rasterization!)
+        try {
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(inputFile).use { doc ->
+                val ap = com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission().apply {
+                    setCanPrint(allowPrinting)
+                    setCanExtractContent(allowCopying)
+                    setCanModify(false)
+                    setCanModifyAnnotations(false)
+                    setCanFillInForm(true)
+                    setCanAssembleDocument(false)
+                }
+                val spp = com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy(
+                    password, password, ap
+                ).apply {
+                    encryptionKeyLength = 128
+                    setPreferAES(true)
+                }
+                withContext(Dispatchers.Main) { onProgress(1, 2) }
+                doc.protect(spp)
+                doc.save(outputFile)
+                withContext(Dispatchers.Main) { onProgress(2, 2) }
+            }
+            if (outputFile.exists() && outputFile.length() > 0L) {
+                return@withContext outputFile
+            }
+        } catch (_: Throwable) {
+            outputFile.delete()
+        }
+
+        // Fallback: Permission bits per ISO 32000-1 Table 22 (1-based bits: 3=print, 5=copy, 7-8=reserved)
         var perm = -3904 // base locked (bits 7..32 set properly for R=3)
         if (allowPrinting) perm = perm or (1 shl 2) or (1 shl 11) // bits 3 & 12
         if (allowCopying) perm = perm or (1 shl 4) or (1 shl 9)   // bits 5 & 10
@@ -379,6 +408,26 @@ object PdfSecurityTools {
             if (!isPdfEncrypted(inputFile)) {
                 return@withContext UnlockResult.Error(e.message ?: "Unable to read PDF")
             }
+        }
+
+        // Primary: Lossless decryption via TomRoush/PdfBox-Android (RC4-40/128, AES-128, AND AES-256 on API 26+!)
+        try {
+            withContext(Dispatchers.Main) { onProgress(1, 2) }
+            var unlockedPages = 0
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(inputFile, password).use { doc ->
+                unlockedPages = doc.numberOfPages
+                doc.isAllSecurityToBeRemoved = true
+                doc.save(outputFile)
+            }
+            withContext(Dispatchers.Main) { onProgress(2, 2) }
+            if (outputFile.exists() && outputFile.length() > 0L) {
+                return@withContext UnlockResult.Success(outputFile, unlockedPages)
+            }
+        } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            outputFile.delete()
+            return@withContext UnlockResult.WrongPassword
+        } catch (_: Throwable) {
+            outputFile.delete()
         }
 
         // Fast native path on Android 15+ (handles RC4-40, RC4-128, AES-128, AND AES-256!)
@@ -1090,6 +1139,29 @@ object PdfPageTools {
     ): File = withContext(Dispatchers.IO) {
         require(keepIndices.isNotEmpty()) { "At least one page must remain" }
         outputFile.parentFile?.mkdirs()
+
+        // Primary: Lossless page removal via TomRoush/PdfBox-Android (keeps selectable text & vectors!)
+        try {
+            val keepSet = keepIndices.toSet()
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(inputFile).use { doc ->
+                val origCount = doc.numberOfPages
+                for (i in (origCount - 1) downTo 0) {
+                    if (i !in keepSet) {
+                        doc.removePage(i)
+                    }
+                }
+                if (doc.numberOfPages > 0) {
+                    withContext(Dispatchers.Main) { onProgress(keepIndices.size, keepIndices.size) }
+                    doc.save(outputFile)
+                    if (outputFile.exists() && outputFile.length() > 0L) {
+                        return@withContext outputFile
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            outputFile.delete()
+        }
+
         ParcelFileDescriptor.open(inputFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { r ->
                 val total = keepIndices.size
@@ -1132,6 +1204,112 @@ object PdfPageTools {
     ): File = withContext(Dispatchers.IO) {
         val label = options.text.trim().ifEmpty { "CONFIDENTIAL" }
         outputFile.parentFile?.mkdirs()
+
+        // Primary: Lossless vector transparent watermark overlay via TomRoush/PdfBox-Android
+        val isWinAnsiSafe = label.all { it.code in 32..126 || it.code in 160..255 }
+        if (isWinAnsiSafe) {
+            try {
+                com.tom_roush.pdfbox.pdmodel.PDDocument.load(inputFile).use { doc ->
+                    val total = doc.numberOfPages.coerceAtLeast(1)
+                    val font = com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD
+                    val rCol = (options.colorArgb shr 16) and 0xFF
+                    val gCol = (options.colorArgb shr 8) and 0xFF
+                    val bCol = options.colorArgb and 0xFF
+                    val gs = com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState().apply {
+                        nonStrokingAlphaConstant = options.opacity.coerceIn(0.05f, 0.9f)
+                    }
+                    for (i in 0 until doc.numberOfPages) {
+                        withContext(Dispatchers.Main) { onProgress(i + 1, total) }
+                        val page = doc.getPage(i)
+                        val box = page.mediaBox
+                        val w = box.width
+                        val h = box.height
+                        val baseSize = (min(w, h) * 0.085f * options.sizeScale).coerceIn(12f, min(w, h) * 0.28f)
+                        com.tom_roush.pdfbox.pdmodel.PDPageContentStream(
+                            doc,
+                            page,
+                            com.tom_roush.pdfbox.pdmodel.PDPageContentStream.AppendMode.APPEND,
+                            true,
+                            true
+                        ).use { cs ->
+                            cs.saveGraphicsState()
+                            cs.setGraphicsStateParameters(gs)
+                            cs.setNonStrokingColor(rCol, gCol, bCol)
+                            when (options.style) {
+                                WatermarkStyle.DIAGONAL -> {
+                                    val textW = font.getStringWidth(label) / 1000f * baseSize
+                                    val angle = Math.toRadians(35.0)
+                                    val cx = w / 2f - (textW / 2f) * kotlin.math.cos(angle).toFloat()
+                                    val cy = h / 2f - (textW / 2f) * kotlin.math.sin(angle).toFloat()
+                                    cs.beginText()
+                                    cs.setFont(font, baseSize)
+                                    cs.setTextMatrix(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(angle, cx, cy))
+                                    cs.showText(label)
+                                    cs.endText()
+                                }
+                                WatermarkStyle.TILED -> {
+                                    val tileSize = baseSize * 0.62f
+                                    val textW = font.getStringWidth(label) / 1000f * tileSize
+                                    val stepX = (textW + w * 0.18f).coerceAtLeast(w * 0.34f)
+                                    val stepY = (h * 0.22f).coerceAtLeast(tileSize * 2.6f)
+                                    val angle = Math.toRadians(30.0)
+                                    var y = -h * 0.2f
+                                    var row = 0
+                                    while (y < h * 1.2f) {
+                                        var x = -w * 0.2f + (if (row % 2 == 1) stepX / 2f else 0f)
+                                        while (x < w * 1.2f) {
+                                            cs.beginText()
+                                            cs.setFont(font, tileSize)
+                                            cs.setTextMatrix(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(angle, x, y))
+                                            cs.showText(label)
+                                            cs.endText()
+                                            x += stepX
+                                        }
+                                        y += stepY
+                                        row++
+                                    }
+                                }
+                                WatermarkStyle.CENTER -> {
+                                    val textW = font.getStringWidth(label) / 1000f * baseSize
+                                    cs.beginText()
+                                    cs.setFont(font, baseSize)
+                                    cs.newLineAtOffset((w - textW) / 2f, h / 2f)
+                                    cs.showText(label)
+                                    cs.endText()
+                                }
+                                WatermarkStyle.TOP_RIGHT -> {
+                                    val sz = baseSize * 0.58f
+                                    val textW = font.getStringWidth(label) / 1000f * sz
+                                    cs.beginText()
+                                    cs.setFont(font, sz)
+                                    cs.newLineAtOffset(w * 0.94f - textW, h * 0.92f)
+                                    cs.showText(label)
+                                    cs.endText()
+                                }
+                                WatermarkStyle.BOTTOM -> {
+                                    val sz = baseSize * 0.58f
+                                    val textW = font.getStringWidth(label) / 1000f * sz
+                                    cs.beginText()
+                                    cs.setFont(font, sz)
+                                    cs.newLineAtOffset((w - textW) / 2f, h * 0.06f)
+                                    cs.showText(label)
+                                    cs.endText()
+                                }
+                            }
+                            cs.restoreGraphicsState()
+                        }
+                    }
+                    doc.save(outputFile)
+                }
+                if (outputFile.exists() && outputFile.length() > 0L) {
+                    return@withContext outputFile
+                }
+            } catch (_: Throwable) {
+                outputFile.delete()
+            }
+        }
+
+        // Fallback: Raster watermark (handles Unicode / Hindi / Emoji labels)
         ParcelFileDescriptor.open(inputFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { r ->
                 val total = r.pageCount.coerceAtLeast(1)

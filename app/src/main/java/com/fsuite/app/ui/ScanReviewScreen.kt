@@ -67,7 +67,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -131,6 +133,7 @@ fun ScanReviewScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val accent = BrandVoltSubtle
@@ -325,8 +328,14 @@ fun ScanReviewScreen(
                         .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                         .clickable {
                             val bmp = previewBitmap ?: return@clickable
-                            val detected = DocumentEdgeDetector.detectFromBitmap(bmp)
-                            onUpdatePage(activePage.copy(quad = detected))
+                            val pageSnapshot = activePage
+                            scope.launch {
+                                val detected = withContext(Dispatchers.IO) {
+                                    com.fsuite.app.scanner.FairScanSegmenter.initialize(context)
+                                    DocumentEdgeDetector.detectFromBitmap(bmp)
+                                }
+                                onUpdatePage(pageSnapshot.copy(quad = detected))
+                            }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,

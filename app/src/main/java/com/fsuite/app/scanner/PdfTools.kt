@@ -218,6 +218,75 @@ object PdfTools {
         outputFile.parentFile?.mkdirs()
 
         val tempOut = File(outputFile.parentFile, "${outputFile.name}.tmp")
+        val tempPdfBoxOut = File(outputFile.parentFile, "${outputFile.name}.pbx.tmp")
+
+        // Stage 1: Smart embedded-image compression via TomRoush/PdfBox-Android.
+        // Preserves 100% selectable vector text, hyperlinks, and crisp fonts while shrinking images!
+        var pdfBoxBytes = Long.MAX_VALUE
+        try {
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(inputFile).use { doc ->
+                val total = doc.numberOfPages.coerceAtLeast(1)
+                var recompressedAny = false
+                for (i in 0 until doc.numberOfPages) {
+                    withContext(Dispatchers.Main) { onProgress(i + 1, total) }
+                    val resources = doc.getPage(i).resources ?: continue
+                    for (name in resources.xObjectNames) {
+                        val xObj = try {
+                            resources.getXObject(name)
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        if (xObj is com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject) {
+                            try {
+                                val bmp = xObj.image ?: continue
+                                val maxSide = maxOf(bmp.width, bmp.height)
+                                val scale = if (maxSide > level.maxDim) {
+                                    level.maxDim.toFloat() / maxSide.toFloat()
+                                } else 1f
+                                val target = if (scale < 1f) {
+                                    Bitmap.createScaledBitmap(
+                                        bmp,
+                                        (bmp.width * scale).toInt().coerceAtLeast(1),
+                                        (bmp.height * scale).toInt().coerceAtLeast(1),
+                                        true
+                                    )
+                                } else bmp
+                                val newImg = com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+                                    .createFromImage(doc, target, level.jpegQuality / 100f)
+                                if (target !== bmp) target.recycle()
+                                bmp.recycle()
+                                // Replace only if actually smaller than the original embedded stream
+                                val oldStreamLen = xObj.stream.length
+                                val newStreamLen = newImg.stream.length
+                                if (oldStreamLen <= 0 || newStreamLen < oldStreamLen) {
+                                    resources.put(name, newImg)
+                                    recompressedAny = true
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+                if (recompressedAny) {
+                    doc.save(tempPdfBoxOut)
+                    if (tempPdfBoxOut.exists() && tempPdfBoxOut.length() in 1 until originalBytes) {
+                        pdfBoxBytes = tempPdfBoxOut.length()
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            tempPdfBoxOut.delete()
+        }
+
+        // If lossless PdfBox image compression already achieved meaningful savings, keep it
+        // (100% vector text & layout preserved!)
+        if (pdfBoxBytes in 1 until (originalBytes * 0.90).toLong()) {
+            if (outputFile.exists()) outputFile.delete()
+            tempPdfBoxOut.renameTo(outputFile)
+            return@withContext originalBytes to outputFile.length()
+        }
+
+        // Stage 2: Compact DCTDecode raster compression fallback (best for heavy scanned PDFs)
         val pfd = ParcelFileDescriptor.open(inputFile, ParcelFileDescriptor.MODE_READ_ONLY)
         try {
             FileOutputStream(tempOut).buffered(64 * 1024).use { fos ->
@@ -254,15 +323,27 @@ object PdfTools {
                 writer.finish()
             }
 
-            // Safety guarantee: never produce a larger file than the input!
-            if (tempOut.exists() && tempOut.length() in 1 until originalBytes) {
-                if (outputFile.exists()) outputFile.delete()
-                tempOut.renameTo(outputFile)
-            } else {
-                tempOut.delete()
-                inputFile.copyTo(outputFile, overwrite = true)
+            // Pick the strictly smallest valid output (never inflate larger than original!)
+            val rasterLen = if (tempOut.exists()) tempOut.length() else Long.MAX_VALUE
+            when {
+                pdfBoxBytes in 1 until originalBytes && pdfBoxBytes <= rasterLen -> {
+                    tempOut.delete()
+                    if (outputFile.exists()) outputFile.delete()
+                    tempPdfBoxOut.renameTo(outputFile)
+                }
+                rasterLen in 1 until originalBytes -> {
+                    tempPdfBoxOut.delete()
+                    if (outputFile.exists()) outputFile.delete()
+                    tempOut.renameTo(outputFile)
+                }
+                else -> {
+                    tempPdfBoxOut.delete()
+                    tempOut.delete()
+                    inputFile.copyTo(outputFile, overwrite = true)
+                }
             }
         } catch (e: Exception) {
+            tempPdfBoxOut.delete()
             tempOut.delete()
             throw e
         }

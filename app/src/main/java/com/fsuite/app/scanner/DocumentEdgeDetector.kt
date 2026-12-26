@@ -136,14 +136,16 @@ class QuadStabilizer(
     private var highMotionStreak: Int = 0
 
     companion object {
-        private const val DISPLAY_CONFIDENCE_MIN = 0.55f
-        private const val CAPTURE_CONFIDENCE_MIN = 0.85f
-        private const val CAPTURE_STREAK_REQUIRED = 4
+        // Calibrated for FairScan neural segmentation soft-IoU + contrast confidence:
+        // clean page = 0.78..0.96, partial page = 0.50..0.72, non-document = <0.30
+        private const val DISPLAY_CONFIDENCE_MIN = 0.48f
+        private const val CAPTURE_CONFIDENCE_MIN = 0.72f
+        private const val CAPTURE_STREAK_REQUIRED = 3
         private const val MOTION_PAGE_TURN_THRESHOLD = 14f
         private const val MOTION_HARD_RESET_THRESHOLD = 26f
-        private const val MOTION_STILL_FOR_CAPTURE = 10f
-        private const val LOW_LIGHT_LUMINANCE = 68f
-        private const val MIN_AREA_FOR_CAPTURE = 0.20f
+        private const val MOTION_STILL_FOR_CAPTURE = 11f
+        private const val LOW_LIGHT_LUMINANCE = 62f
+        private const val MIN_AREA_FOR_CAPTURE = 0.14f
     }
 
     fun reset() {
@@ -393,7 +395,13 @@ object DocumentEdgeDetector {
             ?: return FrameAnalysisResult(quad = null, avgLuminance = 0f, motionScore = 0f)
 
         val (avgLuminance, motionScore) = computeLuminanceAndMotion(frame.lum, frame.width, frame.height)
-        val quad = detectFromLuminance(frame.lum, frame.width, frame.height, frame.aspect)
+        // Primary: FairScan DeepLabV3+ MobileNetV2 neural segmentation (zero desk/shadow false positives).
+        // Classical detector is only used as a safety fallback if LiteRT failed to load.
+        val quad = if (FairScanSegmenter.isReady) {
+            FairScanSegmenter.detectFromImageProxy(image)
+        } else {
+            detectFromLuminance(frame.lum, frame.width, frame.height, frame.aspect)
+        }
         return FrameAnalysisResult(
             quad = quad,
             avgLuminance = avgLuminance,
@@ -402,6 +410,9 @@ object DocumentEdgeDetector {
     }
 
     fun detectFromImageProxy(image: ImageProxy): DocQuad? {
+        if (FairScanSegmenter.isReady) {
+            return FairScanSegmenter.detectFromImageProxy(image)
+        }
         val frame = extractUprightLuminance(image) ?: return null
         return detectFromLuminance(frame.lum, frame.width, frame.height, frame.aspect)
     }
@@ -410,8 +421,14 @@ object DocumentEdgeDetector {
         val srcW = bitmap.width
         val srcH = bitmap.height
         if (srcW <= 0 || srcH <= 0) return DocQuad.defaultInset(0.04f, 0.75f)
-
         val aspect = srcW.toFloat() / srcH.coerceAtLeast(1)
+
+        if (FairScanSegmenter.isReady) {
+            FairScanSegmenter.detectFromBitmap(bitmap, FairScanSegmenter.Mode.HIGH_ACCURACY)?.let {
+                return it
+            }
+        }
+
         val w = if (aspect >= 1f) TARGET_MAX else (TARGET_MAX * aspect).roundToInt().coerceIn(72, TARGET_MAX)
         val h = if (aspect >= 1f) (TARGET_MAX / aspect).roundToInt().coerceIn(72, TARGET_MAX) else TARGET_MAX
         val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)

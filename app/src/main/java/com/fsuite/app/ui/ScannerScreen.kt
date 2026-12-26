@@ -126,9 +126,9 @@ fun ScannerScreen(
     var maxZoom by remember { mutableFloatStateOf(4f) }
     var currentZoom by remember { mutableFloatStateOf(1f) }
 
-    // Live edge detection & rock-solid stabilized single-shot auto-capture state machine
+    // Live FairScan neural segmentation & decisive auto-capture state machine
     val stabilizer = remember {
-        QuadStabilizer(confirmFramesRequired = 4, maxDroppedFrames = 5, deadzoneThreshold = 0.010f)
+        QuadStabilizer(confirmFramesRequired = 2, maxDroppedFrames = 4, deadzoneThreshold = 0.010f)
     }
     var smoothedQuad by remember { mutableStateOf<DocQuad?>(null) }
     var lastAssessment by remember { mutableStateOf<LiveScanAssessment?>(null) }
@@ -137,10 +137,8 @@ fun ScannerScreen(
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
     var autoFocusedForQuad by remember { mutableStateOf(false) }
     var lastAutoFocusMs by remember { mutableLongStateOf(0L) }
-    // Take a moment to properly focus & verify page layout so captures succeed in one clean shot
-    val settleDelayMs = remember(settings.autoCaptureDelayMs) {
-        maxOf(settings.autoCaptureDelayMs.toLong(), 1600L)
-    }
+    // FairScan outputs calibrated mask confidence, so auto-capture can snap decisively in ~800ms
+    val settleDelayMs = remember { 800L }
 
     var isCapturing by remember { mutableStateOf(false) }
     var capturePulse by remember { mutableStateOf(false) }
@@ -286,6 +284,7 @@ fun ScannerScreen(
                     val newPage = withContext(Dispatchers.IO) {
                         val rawFile = DocumentProcessor.saveRawCapture(frame.jpegBytes, frame.rotationDegrees, tempDir)
                         val resolvedQuad = activeQuad ?: run {
+                            com.fsuite.app.scanner.FairScanSegmenter.initialize(context)
                             val bmp = DocumentProcessor.decodeFileBounded(rawFile, maxDim = 480)
                             val q = if (bmp != null) {
                                 DocumentEdgeDetector.detectFromBitmap(bmp).also { bmp.recycle() }
@@ -332,6 +331,7 @@ fun ScannerScreen(
                         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                             ?: return@withContext null
                         val rawFile = DocumentProcessor.saveRawCapture(bytes, 0, tempDir)
+                        com.fsuite.app.scanner.FairScanSegmenter.initialize(context)
                         val bmp = DocumentProcessor.decodeFileBounded(rawFile, maxDim = 480)
                         val q = if (bmp != null) {
                             DocumentEdgeDetector.detectFromBitmap(bmp).also { bmp.recycle() }
@@ -446,12 +446,12 @@ fun ScannerScreen(
                             }
 
                             val prev = lastQuadRef
-                            if (prev == null || prev.avgCornerDelta(q) > 0.016f) {
+                            if (prev == null || prev.avgCornerDelta(q) > 0.020f) {
                                 lastQuadRef = q
                                 stableSinceMs = now
-                                stabilityProgress = 0f
+                                stabilityProgress = 0.12f
                                 autoFocusedForQuad = false
-                                statusText = "Hold steady — focusing..."
+                                statusText = "Hold steady..."
                                 // Quietly trigger AF/AE lock on the center of the detected page once settled
                                 val pv = previewViewRef
                                 if (pv != null && pv.width > 0 && pv.height > 0 && (now - lastAutoFocusMs) > 1800L) {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.fsuite.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "3.0.2"
+        versionCode = 33
+        versionName = "3.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -55,6 +55,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
@@ -91,6 +95,12 @@ dependencies {
 
     // Google Play Services Auth (for user-scoped Google Drive OAuth 2.0 backup)
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+
+    // LiteRT (TensorFlow Lite) for on-device FairScan DeepLabV3+ MobileNetV2 document segmentation
+    implementation("com.google.ai.edge.litert:litert:1.0.1")
+
+    // TomRoush/PdfBox-Android — lossless PDF merge, delete, protect, unlock, watermark & stream compression
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -83,7 +83,7 @@ class ScannerCameraController(private val context: Context) {
     private var lastAnalysisTimestampMs: Long = 0L
 
     companion object {
-        private const val ANALYSIS_INTERVAL_MS = 90L
+        private const val ANALYSIS_INTERVAL_MS = 100L
         private const val AE_LOCK_SETTLE_WINDOW_MS = 4000L
     }
 
@@ -347,6 +347,11 @@ class ScannerCameraController(private val context: Context) {
             val ioExec = ensureIoExecutor()
             val analysisExec = ensureAnalysisExecutor()
             val mainExec = ContextCompat.getMainExecutor(context)
+
+            // Warm up FairScan DeepLabV3+ LiteRT neural segmentation model off the main thread
+            if (!FairScanSegmenter.isReady) {
+                analysisExec.execute { FairScanSegmenter.initialize(context) }
+            }
 
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(previewSelector)

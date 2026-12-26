@@ -83,18 +83,35 @@ object PdfBuilder {
     }
 
     /**
-     * Merges multiple existing PDF files into one compact combined PDF via [CompactJpegPdfWriter].
+     * Merges multiple existing PDF files losslessly using TomRoush/PdfBox-Android (PDFMergerUtility),
+     * preserving selectable text, vector graphics, hyperlinks, and metadata.
+     * Falls back to compact raster merging only if a source PDF cannot be parsed structurally.
      */
     suspend fun mergePdfs(inputFiles: List<File>, outputFile: File): File = withContext(Dispatchers.IO) {
         outputFile.parentFile?.mkdirs()
+        val validFiles = inputFiles.filter { it.exists() && it.length() > 0L }
+        if (validFiles.isEmpty()) throw IllegalArgumentException("No valid PDF files to merge")
 
+        // Primary: Lossless structural merge via PdfBox-Android
+        try {
+            val merger = com.tom_roush.pdfbox.multipdf.PDFMergerUtility()
+            validFiles.forEach { merger.addSource(it) }
+            merger.destinationFileName = outputFile.absolutePath
+            merger.mergeDocuments(com.tom_roush.pdfbox.io.MemoryUsageSetting.setupTempFileOnly())
+            if (outputFile.exists() && outputFile.length() > 0L) {
+                return@withContext outputFile
+            }
+        } catch (_: Throwable) {
+            outputFile.delete()
+        }
+
+        // Fallback: Compact raster merge via PdfRenderer + CompactJpegPdfWriter
         try {
             FileOutputStream(outputFile).buffered(STREAM_BUFFER_BYTES).use { fos ->
                 val writer = CompactJpegPdfWriter(fos)
                 val baos = ByteArrayOutputStream(JPEG_BUFFER_BYTES)
 
-                inputFiles.forEach { file ->
-                    if (!file.exists()) return@forEach
+                validFiles.forEach { file ->
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                         PdfRenderer(fd).use { renderer ->
                             for (i in 0 until renderer.pageCount) {
