@@ -570,9 +570,15 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission()
             ) { }
 
-            // Request notification permission once on Android 13+, schedule check, and prune old caches
+            // Request notification permission once on Android 13+, schedule check, restore interrupted scan, and prune old caches
             LaunchedEffect(Unit) {
-                docRepo.cleanupOldCaches()
+                val restored = withContext(Dispatchers.IO) { docRepo.loadPendingScanSession() }
+                if (restored.isNotEmpty() && scanPages.isEmpty()) {
+                    scanPages.addAll(restored)
+                    activeScreen = ActiveScreen.ScanReview
+                } else {
+                    docRepo.cleanupOldCaches()
+                }
                 UpdateNotifier.ensureChannel(context)
                 UpdateNotifier.schedulePeriodicCheck(context)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -627,10 +633,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Clean back navigation
-            BackHandler(enabled = activeScreen != ActiveScreen.Tabs) {
+            // Clean back navigation (ScanReview handles its own Continue/Discard BackHandler)
+            BackHandler(enabled = activeScreen != ActiveScreen.Tabs && activeScreen != ActiveScreen.ScanReview) {
                 activeScreen = when (activeScreen) {
-                    ActiveScreen.ScanReview -> ActiveScreen.Tabs
+                    ActiveScreen.ScanReview -> ActiveScreen.ScanReview
                     ActiveScreen.Scanner -> if (scanPages.isNotEmpty()) ActiveScreen.ScanReview else ActiveScreen.Tabs
                     is ActiveScreen.FilePicker -> ActiveScreen.Tabs
                     is ActiveScreen.PdfEditor -> ActiveScreen.Tabs
@@ -1093,10 +1099,12 @@ class MainActivity : ComponentActivity() {
                                     if (retakePageIndex in scanPages.indices) {
                                         scanPages[retakePageIndex] = page
                                         retakePageIndex = -1
-                                        activeScreen = ActiveScreen.ScanReview
                                     } else {
                                         scanPages.add(page)
                                     }
+                                    docRepo.savePendingScanSession(scanPages.toList())
+                                    // Match Adobe Scan: immediately open edge-adjustment screen after capturing a page
+                                    activeScreen = ActiveScreen.ScanReview
                                 },
                                 onReviewPages = {
                                     retakePageIndex = -1
@@ -1119,15 +1127,21 @@ class MainActivity : ComponentActivity() {
                                 onUpdatePage = { updated ->
                                     val idx = scanPages.indexOfFirst { it.id == updated.id }
                                     if (idx >= 0) scanPages[idx] = updated
+                                    docRepo.savePendingScanSession(scanPages.toList())
                                 },
                                 onDeletePage = { id ->
                                     val idx = scanPages.indexOfFirst { it.id == id }
                                     if (idx >= 0) scanPages.removeAt(idx)
-                                    if (scanPages.isEmpty()) activeScreen = ActiveScreen.Tabs
+                                    docRepo.savePendingScanSession(scanPages.toList())
+                                    if (scanPages.isEmpty()) {
+                                        docRepo.clearPendingScanSession()
+                                        activeScreen = ActiveScreen.Tabs
+                                    }
                                 },
                                 onDiscardAll = {
                                     scanPages.clear()
                                     retakePageIndex = -1
+                                    docRepo.clearPendingScanSession()
                                     scope.launch { docRepo.clearScanTempFiles() }
                                     activeScreen = ActiveScreen.Tabs
                                 },
@@ -1193,6 +1207,7 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             scanPages.clear()
+                                            docRepo.clearPendingScanSession()
                                             docRepo.clearScanTempFiles()
                                             Toast.makeText(context, savedNotice, Toast.LENGTH_SHORT).show()
                                             // Auto-backup ONLY newly scanned PDFs when Drive backup is enabled

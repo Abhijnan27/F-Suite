@@ -18,12 +18,12 @@ import kotlin.math.roundToInt
 
 object PdfBuilder {
 
-    private const val SCAN_RENDER_MAX_DIM = 1850
+    private const val SCAN_RENDER_MAX_DIM = 1800
     private const val PAGE_CANVAS_SCALE = 2.5f
     private const val PAGE_MARGIN_PT = 18f
     private const val ADAPTIVE_HIGH_RES_PIXELS = 3_000_000L
-    private const val SCAN_JPEG_QUALITY_STANDARD = 82
-    private const val SCAN_JPEG_QUALITY_LARGE = 78
+    private const val SCAN_JPEG_QUALITY_STANDARD = 78
+    private const val SCAN_JPEG_QUALITY_LARGE = 75
 
     private const val MERGE_MAX_DIM = 1600
     private const val MERGE_JPEG_QUALITY = 82

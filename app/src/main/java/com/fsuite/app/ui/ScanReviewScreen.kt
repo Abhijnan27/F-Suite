@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import com.fsuite.app.data.PdfPageSize
 import com.fsuite.app.data.ScanFilter
 import com.fsuite.app.scanner.DocQuad
+import com.fsuite.app.scanner.DocumentEdgeDetector
 import com.fsuite.app.scanner.DocumentProcessor
 import com.fsuite.app.scanner.ScannedPage
 import com.fsuite.app.ui.theme.BrandVolt
@@ -104,7 +105,7 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.min
 
-private enum class ReviewTool { CROP, FILTER, ERASER }
+private enum class ReviewTool { CROP, FILTER }
 
 /**
  * Adobe Scan-inspired review screen with F-Suite's subtle BrandVolt theme:
@@ -133,6 +134,7 @@ fun ScanReviewScreen(
     val colors = MaterialTheme.colorScheme
     val ext = LocalExtendedColors.current
     val accent = BrandVoltSubtle
+    val cropAccent = Color(0xFFE2E8F0) // Clean subtle slate-white instead of neon green everywhere
 
     var customDestUri by remember { mutableStateOf<Uri?>(null) }
     var customDestLabel by remember { mutableStateOf("Documents/F-Suite") }
@@ -168,7 +170,15 @@ fun ScanReviewScreen(
         mutableStateOf("F-Suite_${SimpleDateFormat("yyyy-MM-dd_hh.mma", Locale.US).format(Date())}")
     }
     var selectedPageSize by remember { mutableStateOf(defaultPageSize) }
-    val liveEraseStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
+
+    // Intercept system back button to show Discard / Continue confirmation before losing scanned pages
+    androidx.activity.compose.BackHandler(enabled = !showSaveDialog) {
+        if (showDiscardConfirm) {
+            showDiscardConfirm = false
+        } else {
+            showDiscardConfirm = true
+        }
+    }
 
     LaunchedEffect(pages.size) {
         if (currentIdx >= pages.size) currentIdx = (pages.size - 1).coerceAtLeast(0)
@@ -236,14 +246,8 @@ fun ScanReviewScreen(
                 maxLines = 1,
                 modifier = Modifier.weight(1f).clickable { showSaveDialog = true }
             )
-            if (activeTool == ReviewTool.ERASER && activePage.eraseStrokes.isNotEmpty()) {
-                IconButton(
-                    onClick = {
-                        onUpdatePage(activePage.copy(eraseStrokes = activePage.eraseStrokes.dropLast(1)))
-                    }
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.Undo, "Undo erase", tint = accent)
-                }
+            if (activeTool == ReviewTool.FILTER) {
+                // Keep top bar ultra-clean without eraser undo
             }
             IconButton(
                 onClick = {
@@ -289,18 +293,8 @@ fun ScanReviewScreen(
                     ReviewTool.CROP -> AdobeStyleCropper(
                         bitmap = bmp,
                         quad = activePage.quad,
-                        accentColor = accent,
+                        accentColor = cropAccent,
                         onQuadChanged = { nextQuad -> onUpdatePage(activePage.copy(quad = nextQuad)) }
-                    )
-                    ReviewTool.ERASER -> MagicEraserCanvas(
-                        bitmap = bmp,
-                        accentColor = accent,
-                        liveStroke = liveEraseStroke,
-                        onStrokeFinished = { stroke ->
-                            if (stroke.size >= 2) {
-                                onUpdatePage(activePage.copy(eraseStrokes = activePage.eraseStrokes + listOf(stroke)))
-                            }
-                        }
                     )
                     ReviewTool.FILTER -> Image(
                         bitmap = bmp.asImageBitmap(),
@@ -311,6 +305,51 @@ fun ScanReviewScreen(
                 }
             } else {
                 CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
+            }
+        }
+
+        // Adobe Scan-style quick crop actions: Auto-detect & Full page (shown in Crop mode)
+        if (activeTool == ReviewTool.CROP) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1B1F27))
+                    .padding(top = 8.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E1116))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                        .clickable {
+                            val bmp = previewBitmap ?: return@clickable
+                            val detected = DocumentEdgeDetector.detectFromBitmap(bmp)
+                            onUpdatePage(activePage.copy(quad = detected))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.AutoFixHigh, null, tint = accent, modifier = Modifier.size(15.dp))
+                    Text("Auto-detect", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E1116))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                        .clickable {
+                            onUpdatePage(activePage.copy(quad = DocQuad.defaultInset(0f)))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.Crop, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Text("Full page", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
 
@@ -407,7 +446,7 @@ fun ScanReviewScreen(
             }
         }
 
-        // Adobe Scan-style bottom tool strip: Retake, Crop, Rotate, Filter, Eraser
+        // Clean 4-tool bar: Retake, Crop, Rotate, Filter (Eraser removed)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -427,7 +466,6 @@ fun ScanReviewScreen(
                 )
             }
             ScanBarTool(Icons.Outlined.Tune, "Filter", activeTool == ReviewTool.FILTER) { activeTool = ReviewTool.FILTER }
-            ScanBarTool(Icons.Outlined.AutoFixHigh, "Eraser", activeTool == ReviewTool.ERASER) { activeTool = ReviewTool.ERASER }
         }
 
         // Fixed single-line Keep scan & Save PDF buttons (zero wrapping/moving!)
@@ -476,17 +514,17 @@ fun ScanReviewScreen(
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
             containerColor = colors.surface,
-            title = { Text("Leave scan?", color = colors.onSurface, fontWeight = FontWeight.SemiBold) },
-            text = { Text("Discard all ${pages.size} scanned page(s)?", color = ext.subtleValueText) },
+            title = { Text("Leave without saving?", color = colors.onSurface, fontWeight = FontWeight.SemiBold) },
+            text = { Text("You have ${pages.size} unsaved scanned page(s).", color = ext.subtleValueText) },
             confirmButton = {
                 Button(
-                    onClick = { showDiscardConfirm = false; onDiscardAll() },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = Color.White)
-                ) { Text("Discard", fontWeight = FontWeight.SemiBold) }
+                    onClick = { showDiscardConfirm = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandVolt, contentColor = BrandVoltDarkText)
+                ) { Text("Continue", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDiscardConfirm = false }) {
-                    Text("Cancel", color = colors.onSurface, fontWeight = FontWeight.Medium)
+                TextButton(onClick = { showDiscardConfirm = false; onDiscardAll() }) {
+                    Text("Discard", color = colors.error, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -720,57 +758,118 @@ private fun AdobeStyleCropper(
                     lineTo(c[3].x, c[3].y)
                     close()
                 }
+                // Subtle Adobe-style outer dim mask so the selected page pops cleanly
+                val mask = Path().apply {
+                    fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                    addRect(androidx.compose.ui.geometry.Rect(left, top, left + drawW, top + drawH))
+                    moveTo(c[0].x, c[0].y)
+                    lineTo(c[1].x, c[1].y)
+                    lineTo(c[2].x, c[2].y)
+                    lineTo(c[3].x, c[3].y)
+                    close()
+                }
+                drawPath(path = mask, color = Color.Black.copy(alpha = 0.42f))
                 // Crisp subtle BrandVolt border
                 drawPath(
                     path = poly,
                     color = accentColor,
-                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
-                // Edge midpoint pill bars (Top, Bottom horizontal; Left, Right vertical)
+                // Edge midpoint slim rounded pills (Top, Bottom horizontal; Left, Right vertical)
                 val topMid = Offset((c[0].x + c[1].x) / 2f, (c[0].y + c[1].y) / 2f)
                 val rightMid = Offset((c[1].x + c[2].x) / 2f, (c[1].y + c[2].y) / 2f)
                 val botMid = Offset((c[2].x + c[3].x) / 2f, (c[2].y + c[3].y) / 2f)
                 val leftMid = Offset((c[3].x + c[0].x) / 2f, (c[3].y + c[0].y) / 2f)
 
-                val barLong = 28.dp.toPx()
-                val barThick = 8.dp.toPx()
+                val barLong = 24.dp.toPx()
+                val barThick = 6.dp.toPx()
                 listOf(topMid, botMid).forEachIndexed { idx, m ->
                     val active = activeHandle == (if (idx == 0) 4 else 6)
-                    val l = if (active) barLong * 1.18f else barLong
+                    val l = if (active) barLong * 1.25f else barLong
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(m.x - l / 2f, m.y - barThick / 2f),
+                        size = Size(l, barThick),
+                        cornerRadius = CornerRadius(3.dp.toPx())
+                    )
                     drawRoundRect(
                         color = accentColor,
                         topLeft = Offset(m.x - l / 2f, m.y - barThick / 2f),
                         size = Size(l, barThick),
-                        cornerRadius = CornerRadius(4.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = Color(0xFF0E1116),
-                        topLeft = Offset(m.x - l / 2f + 2.dp.toPx(), m.y - barThick / 2f + 2.dp.toPx()),
-                        size = Size(l - 4.dp.toPx(), barThick - 4.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx())
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx())
                     )
                 }
                 listOf(leftMid, rightMid).forEachIndexed { idx, m ->
                     val active = activeHandle == (if (idx == 0) 7 else 5)
-                    val l = if (active) barLong * 1.18f else barLong
+                    val l = if (active) barLong * 1.25f else barLong
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(m.x - barThick / 2f, m.y - l / 2f),
+                        size = Size(barThick, l),
+                        cornerRadius = CornerRadius(3.dp.toPx())
+                    )
                     drawRoundRect(
                         color = accentColor,
                         topLeft = Offset(m.x - barThick / 2f, m.y - l / 2f),
                         size = Size(barThick, l),
-                        cornerRadius = CornerRadius(4.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = Color(0xFF0E1116),
-                        topLeft = Offset(m.x - barThick / 2f + 2.dp.toPx(), m.y - l / 2f + 2.dp.toPx()),
-                        size = Size(barThick - 4.dp.toPx(), l - 4.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx())
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx())
                     )
                 }
-                // Corner circles
+                // Sleek hollow corner rings
                 c.forEachIndexed { idx, pt ->
-                    val r = if (idx == activeHandle) 14.dp.toPx() else 10.dp.toPx()
+                    val r = if (idx == activeHandle) 13.dp.toPx() else 10.dp.toPx()
                     drawCircle(color = accentColor, radius = r, center = pt)
-                    drawCircle(color = Color(0xFFF1F5F9), radius = r - 3.dp.toPx(), center = pt)
+                    drawCircle(color = Color.White, radius = r - 2.6.dp.toPx(), center = pt)
+                }
+
+                // Real-time floating 2.4x magnifying loupe above the active handle so thumb never hides the edge!
+                if (activeHandle in 0..7) {
+                    val normPt = when (activeHandle) {
+                        0 -> localQuad.topLeft
+                        1 -> localQuad.topRight
+                        2 -> localQuad.bottomRight
+                        3 -> localQuad.bottomLeft
+                        4 -> PointF((localQuad.topLeft.x + localQuad.topRight.x) / 2f, (localQuad.topLeft.y + localQuad.topRight.y) / 2f)
+                        5 -> PointF((localQuad.topRight.x + localQuad.bottomRight.x) / 2f, (localQuad.topRight.y + localQuad.bottomRight.y) / 2f)
+                        6 -> PointF((localQuad.bottomLeft.x + localQuad.bottomRight.x) / 2f, (localQuad.bottomLeft.y + localQuad.bottomRight.y) / 2f)
+                        else -> PointF((localQuad.topLeft.x + localQuad.bottomLeft.x) / 2f, (localQuad.topLeft.y + localQuad.bottomLeft.y) / 2f)
+                    }
+                    val screenPt = Offset(left + normPt.x * drawW, top + normPt.y * drawH)
+                    val loupeR = 46.dp.toPx()
+                    val loupeCenter = Offset(
+                        x = screenPt.x.coerceIn(loupeR + 8.dp.toPx(), size.width - loupeR - 8.dp.toPx()),
+                        y = (screenPt.y - loupeR - 36.dp.toPx()).let { above ->
+                            if (above < loupeR + 8.dp.toPx()) screenPt.y + loupeR + 36.dp.toPx() else above
+                        }.coerceIn(loupeR + 8.dp.toPx(), size.height - loupeR - 8.dp.toPx())
+                    )
+                    val cropHalf = (bitmap.width / 10f).coerceAtLeast(36f)
+                    val srcCx = (normPt.x * bitmap.width).coerceIn(0f, bitmap.width.toFloat())
+                    val srcCy = (normPt.y * bitmap.height).coerceIn(0f, bitmap.height.toFloat())
+                    val sx = (srcCx - cropHalf).toInt().coerceAtLeast(0)
+                    val sy = (srcCy - cropHalf).toInt().coerceAtLeast(0)
+                    val sw = (cropHalf * 2).toInt().coerceAtMost(bitmap.width - sx).coerceAtLeast(1)
+                    val sh = (cropHalf * 2).toInt().coerceAtMost(bitmap.height - sy).coerceAtLeast(1)
+
+                    val loupePath = Path().apply {
+                        addOval(androidx.compose.ui.geometry.Rect(loupeCenter.x - loupeR, loupeCenter.y - loupeR, loupeCenter.x + loupeR, loupeCenter.y + loupeR))
+                    }
+                    drawContext.canvas.save()
+                    drawContext.canvas.clipPath(loupePath)
+                    drawImage(
+                        image = bitmap.asImageBitmap(),
+                        srcOffset = androidx.compose.ui.unit.IntOffset(sx, sy),
+                        srcSize = androidx.compose.ui.unit.IntSize(sw, sh),
+                        dstOffset = androidx.compose.ui.unit.IntOffset((loupeCenter.x - loupeR).toInt(), (loupeCenter.y - loupeR).toInt()),
+                        dstSize = androidx.compose.ui.unit.IntSize((loupeR * 2).toInt(), (loupeR * 2).toInt())
+                    )
+                    drawContext.canvas.restore()
+                    // Precision crosshair inside loupe
+                    val ch = 10.dp.toPx()
+                    drawLine(accentColor, Offset(loupeCenter.x - ch, loupeCenter.y), Offset(loupeCenter.x + ch, loupeCenter.y), strokeWidth = 2.dp.toPx())
+                    drawLine(accentColor, Offset(loupeCenter.x, loupeCenter.y - ch), Offset(loupeCenter.x, loupeCenter.y + ch), strokeWidth = 2.dp.toPx())
+                    drawCircle(color = accentColor, radius = loupeR, center = loupeCenter, style = Stroke(width = 2.8.dp.toPx()))
                 }
             }
         }

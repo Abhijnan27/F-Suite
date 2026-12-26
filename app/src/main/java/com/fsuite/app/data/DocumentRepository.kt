@@ -315,6 +315,78 @@ class DocumentRepository(private val context: Context) {
         }
     }
 
+    fun savePendingScanSession(pages: List<com.fsuite.app.scanner.ScannedPage>) {
+        if (pages.isEmpty()) {
+            clearPendingScanSession()
+            return
+        }
+        val arr = JSONArray()
+        pages.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("path", p.rawFile.absolutePath)
+                    .put("tlx", p.quad.topLeft.x.toDouble())
+                    .put("tly", p.quad.topLeft.y.toDouble())
+                    .put("trx", p.quad.topRight.x.toDouble())
+                    .put("try", p.quad.topRight.y.toDouble())
+                    .put("brx", p.quad.bottomRight.x.toDouble())
+                    .put("bry", p.quad.bottomRight.y.toDouble())
+                    .put("blx", p.quad.bottomLeft.x.toDouble())
+                    .put("bly", p.quad.bottomLeft.y.toDouble())
+                    .put("aspect", p.quad.sourceAspect.toDouble())
+                    .put("filter", p.filter.name)
+                    .put("rot", p.rotationSteps)
+                    .put("bri", p.brightness.toDouble())
+                    .put("con", p.contrast.toDouble())
+            )
+        }
+        prefs.edit().putString("pending_scan_session_v1", arr.toString()).apply()
+    }
+
+    fun loadPendingScanSession(): List<com.fsuite.app.scanner.ScannedPage> {
+        val raw = prefs.getString("pending_scan_session_v1", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val f = File(o.optString("path"))
+                    if (!f.exists() || f.length() <= 0L) continue
+                    val quad = com.fsuite.app.scanner.DocQuad(
+                        topLeft = android.graphics.PointF(o.optDouble("tlx", 0.0).toFloat(), o.optDouble("tly", 0.0).toFloat()),
+                        topRight = android.graphics.PointF(o.optDouble("trx", 1.0).toFloat(), o.optDouble("try", 0.0).toFloat()),
+                        bottomRight = android.graphics.PointF(o.optDouble("brx", 1.0).toFloat(), o.optDouble("bry", 1.0).toFloat()),
+                        bottomLeft = android.graphics.PointF(o.optDouble("blx", 0.0).toFloat(), o.optDouble("bly", 1.0).toFloat()),
+                        sourceAspect = o.optDouble("aspect", 0.75).toFloat()
+                    )
+                    val filter = try {
+                        ScanFilter.valueOf(o.optString("filter", ScanFilter.ORIGINAL.name))
+                    } catch (_: Exception) {
+                        ScanFilter.ORIGINAL
+                    }
+                    add(
+                        com.fsuite.app.scanner.ScannedPage(
+                            id = o.optString("id", UUID.randomUUID().toString()),
+                            rawFile = f,
+                            quad = quad,
+                            filter = filter,
+                            rotationSteps = o.optInt("rot", 0),
+                            brightness = o.optDouble("bri", 0.0).toFloat(),
+                            contrast = o.optDouble("con", 0.0).toFloat()
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun clearPendingScanSession() {
+        prefs.edit().remove("pending_scan_session_v1").apply()
+    }
+
     private fun saveRecents(items: List<DocItem>) {
         val arr = JSONArray()
         items.forEach { item ->
